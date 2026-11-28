@@ -1,11 +1,15 @@
 """Unit tests for ``execute_query_iterate`` and its ``streaming`` option.
 
-The postgres tests drive a fake server-side cursor that logs each fetch, so they can
-check that rows come from the database a batch at a time as the caller reads them.
+The fake cursors count the rows they hand out, so the tests can check how many rows
+have come from the database at each point without depending on how the connection
+sizes its fetches.
 """
 
 from __future__ import annotations
 
+import contextlib
+import gc
+import weakref
 from unittest.mock import MagicMock
 
 import psycopg
@@ -21,7 +25,7 @@ class _FakeCursor:
         self._rows = list(rows)
         self.description = description
         self.rowcount = len(rows)
-        self.fetches: list[int] = []
+        self.rows_fetched = 0
         self.executed: list[str] = []
         self.closed = False
 
@@ -29,11 +33,14 @@ class _FakeCursor:
         self.executed.append(sql)
 
     def fetchone(self):
-        return self._rows.pop(0) if self._rows else None
+        if not self._rows:
+            return None
+        self.rows_fetched += 1
+        return self._rows.pop(0)
 
     def fetchmany(self, size):
-        self.fetches.append(size)
         batch, self._rows = self._rows[:size], self._rows[size:]
+        self.rows_fetched += len(batch)
         return batch
 
     def close(self):
@@ -44,6 +51,20 @@ class _FakeCursor:
 
     def __exit__(self, *exc_info):
         self.close()
+
+
+class _Payload:
+    """A column value that a test can hold a weak reference to."""
+
+
+def _rows_with_payloads(count: int) -> tuple[list[tuple], list[weakref.ref]]:
+    rows = [(_Payload(),) for _ in range(count)]
+    return rows, [weakref.ref(row[0]) for row in rows]
+
+
+def _alive(refs: list[weakref.ref]) -> int:
+    gc.collect()
+    return sum(ref() is not None for ref in refs)
 
 
 class _PlainConnection(DataSourceConnection):
@@ -58,6 +79,15 @@ class _PlainConnection(DataSourceConnection):
         raise AssertionError
 
 
+def _postgres(cursor: _FakeCursor, autocommit: bool = False) -> PostgresDataSourceConnection:
+    connection = PostgresDataSourceConnection.__new__(PostgresDataSourceConnection)
+    connection.name = "postgres"
+    connection.connection = MagicMock()
+    connection.connection.autocommit = autocommit
+    connection.connection.cursor.return_value = cursor
+    return connection
+
+
 class TestQueryResultIterator:
     def test_reads_the_cursor_by_default(self):
         iterator = QueryResultIterator(_FakeCursor([(1,), (2,)]), format_row=tuple)
@@ -67,10 +97,12 @@ class TestQueryResultIterator:
     def test_reads_the_rows_it_is_given_and_formats_them(self):
         cursor = _FakeCursor([("from the cursor",)])
 
-        iterator = QueryResultIterator(cursor, format_row=lambda row: (row[0] * 10,), rows=iter([(1,), (2,)]))
+        iterator = QueryResultIterator(
+            cursor, format_row=lambda row: (row[0] * 10,), rows=(row for row in [(1,), (2,)])
+        )
 
         assert list(iterator) == [(10,), (20,)]
-        assert cursor.fetchone() == ("from the cursor",)
+        assert cursor.rows_fetched == 0
 
     def test_batches_split_the_rows_and_keep_the_last_short_one(self):
         iterator = QueryResultIterator(_FakeCursor([(1,), (2,), (3,), (4,), (5,)]), format_row=tuple)
@@ -97,9 +129,32 @@ class TestQueryResultIterator:
             iterator.batches(max_rows)
         assert list(iterator) == [(1,)]
 
+    def test_reading_after_close_raises_and_fetches_nothing(self):
+        cursor = _FakeCursor([(1,), (2,)])
+        iterator = QueryResultIterator(cursor, format_row=tuple)
+        next(iterator)
+
+        iterator.close()
+
+        with pytest.raises(ValueError, match="closed"):
+            next(iterator)
+        with pytest.raises(ValueError, match="closed"):
+            list(iterator.batches(10))
+        assert cursor.rows_fetched == 1
+
+    def test_close_lets_go_of_rows_fetched_but_not_read(self):
+        rows, refs = _rows_with_payloads(4)
+        iterator = QueryResultIterator(_FakeCursor([]), format_row=tuple, rows=(row for row in rows))
+        del rows
+        next(iterator)
+
+        iterator.close()
+
+        assert _alive(refs) == 0
+
 
 class TestExecuteQueryIterate:
-    def test_without_streaming_reads_a_plain_cursor_and_closes_it(self):
+    def test_without_streaming_reads_every_row_and_closes_the_cursor(self):
         cursor = _FakeCursor([(1,), (2,)])
         connection = _PlainConnection(cursor)
 
@@ -108,6 +163,17 @@ class TestExecuteQueryIterate:
 
         assert cursor.executed == ["SELECT 1"]
         assert cursor.closed
+
+    def test_without_streaming_reading_after_the_block_raises(self):
+        cursor = _FakeCursor([(1,), (2,)])
+        connection = _PlainConnection(cursor)
+
+        with connection.execute_query_iterate("SELECT 1") as rows:
+            next(rows)
+
+        with pytest.raises(ValueError, match="closed"):
+            next(rows)
+        assert cursor.rows_fetched == 1
 
     def test_streaming_on_a_connection_that_cannot_stream_raises_before_running_the_query(self):
         cursor = _FakeCursor([(1,)])
@@ -120,53 +186,50 @@ class TestExecuteQueryIterate:
         assert cursor.executed == []
 
 
-def _postgres(cursor: _FakeCursor, autocommit: bool = False) -> PostgresDataSourceConnection:
-    connection = PostgresDataSourceConnection.__new__(PostgresDataSourceConnection)
-    connection.name = "postgres"
-    connection.connection = MagicMock()
-    connection.connection.autocommit = autocommit
-    connection.connection.cursor.return_value = cursor
-    return connection
-
-
 class TestPostgresStreaming:
-    def test_reads_through_a_named_cursor_that_is_not_held(self):
-        cursor = _FakeCursor([(1,), (2,)], description=(("id", 23),))
+    def test_returns_the_columns_and_every_row_in_order_and_closes_the_cursor(self):
+        cursor = _FakeCursor([(i,) for i in range(2500)], description=(("id", 23),))
         connection = _postgres(cursor)
 
         with connection.execute_query_iterate("SELECT id FROM t", streaming=True) as rows:
             assert rows.columns == {"id": 23}
-            assert list(rows) == [(1,), (2,)]
+            assert list(rows) == [(i,) for i in range(2500)]
 
-        cursor_kwargs = connection.connection.cursor.call_args.kwargs
-        assert cursor_kwargs["name"].startswith("soda_stream_")
-        assert "withhold" not in cursor_kwargs
         assert cursor.executed == ["SELECT id FROM t"]
         assert cursor.closed
 
-    def test_fetches_a_probe_row_then_growing_batches_as_the_caller_reads(self):
-        cursor = _FakeCursor([(i,) for i in range(30)])
+    def test_rows_come_from_the_database_as_the_caller_reads_them(self):
+        cursor = _FakeCursor([(i,) for i in range(2500)])
         connection = _postgres(cursor)
 
         with connection.execute_query_iterate("SELECT 1", streaming=True) as rows:
-            assert cursor.fetches == []
+            assert cursor.rows_fetched == 0
             assert next(rows) == (0,)
-            assert cursor.fetches == [1]
-            assert next(rows) == (1,)
-            assert cursor.fetches == [1, 4]
-            assert [len(batch) for batch in rows.batches(10)] == [10, 10, 8]
+            assert cursor.rows_fetched < 2500
+            assert [row for batch in rows.batches(100) for row in batch] == [(i,) for i in range(1, 2500)]
 
-        # The last fetch finds the result used up.
-        assert cursor.fetches == [1, 4, 16, 64, 256]
+        assert cursor.rows_fetched == 2500
 
-    def test_stopping_early_fetches_no_more_and_closes_the_cursor(self):
-        cursor = _FakeCursor([(i,) for i in range(30)])
+    @pytest.mark.parametrize("leave_by_error", [False, True], ids=["normal exit", "caller error"])
+    def test_leaving_early_lets_go_of_fetched_rows_and_fetches_no_more(self, leave_by_error):
+        rows_in_table, refs = _rows_with_payloads(30)
+        cursor = _FakeCursor(rows_in_table)
+        del rows_in_table
         connection = _postgres(cursor)
 
-        with connection.execute_query_iterate("SELECT 1", streaming=True) as rows:
-            next(rows)
+        with pytest.raises(KeyError) if leave_by_error else contextlib.nullcontext():
+            with connection.execute_query_iterate("SELECT 1", streaming=True) as rows:
+                next(rows)
+                next(rows)
+                if leave_by_error:
+                    raise KeyError("caller")
 
-        assert cursor.fetches == [1]
+        rows_fetched = cursor.rows_fetched
+        assert 2 <= rows_fetched < 30
+        assert _alive(refs[:rows_fetched]) == 0
+        with pytest.raises(ValueError, match="closed"):
+            next(rows)
+        assert cursor.rows_fetched == rows_fetched
         assert cursor.closed
 
     def test_autocommit_connection_raises_instead_of_buffering(self):
@@ -177,7 +240,7 @@ class TestPostgresStreaming:
             with connection.execute_query_iterate("SELECT 1", streaming=True):
                 pass  # pragma: no cover - never entered
 
-        connection.connection.cursor.assert_not_called()
+        assert cursor.executed == []
 
     def test_a_failed_fetch_rolls_back_and_raises(self):
         cursor = _FakeCursor([(1,)])

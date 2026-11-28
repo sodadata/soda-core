@@ -6,7 +6,7 @@ from abc import ABC
 from datetime import timezone, tzinfo
 from itertools import islice
 from pathlib import Path
-from typing import Callable, Dict, Iterator, Literal, Optional
+from typing import Callable, Dict, Generator, Iterator, Literal, Optional
 
 from cryptography.hazmat.backends import default_backend
 from cryptography.hazmat.primitives import serialization
@@ -231,7 +231,7 @@ class SnowflakeDataSourceConnection(DataSourceConnection):
         finally:
             cursor.close()
 
-    def _iterate_rows_one_batch_at_a_time(self, cursor) -> Iterator[tuple]:
+    def _iterate_rows_one_batch_at_a_time(self, cursor) -> Generator[tuple, None, None]:
         rows_processed: int = 0
         # get_result_batches() returns None when the query left no result set.
         for result_batch in cursor.get_result_batches() or []:

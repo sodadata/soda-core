@@ -6,7 +6,7 @@ import uuid
 from abc import ABC
 from datetime import timezone, tzinfo
 from pathlib import Path
-from typing import Callable, ClassVar, Dict, Iterator, Literal, Optional, Union
+from typing import Callable, ClassVar, Dict, Generator, Iterator, Literal, Optional, Union
 
 import psycopg
 from pydantic import Field, IPvAnyAddress, SecretStr, field_validator
@@ -44,7 +44,9 @@ def _estimate_row_bytes(row: tuple) -> int:
     return sum(estimate_value_size(value) for value in row)
 
 
-def _fetch_in_byte_budgeted_batches(cursor: psycopg.ServerCursor, row_limit: Optional[int] = None) -> Iterator[tuple]:
+def _fetch_in_byte_budgeted_batches(
+    cursor: psycopg.ServerCursor, row_limit: Optional[int] = None
+) -> Generator[tuple, None, None]:
     """Yields the rows of a server-side cursor, fetching them in batches that keep to
     ``STREAM_FETCH_BUDGET_BYTES``.
 

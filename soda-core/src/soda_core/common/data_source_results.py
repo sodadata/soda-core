@@ -1,6 +1,6 @@
 from __future__ import annotations
 
-from collections.abc import Callable, Iterator, Sequence
+from collections.abc import Callable, Generator, Iterator, Sequence
 from itertools import islice
 from typing import Any, Optional, Protocol
 
@@ -69,17 +69,32 @@ class QueryResultIterator:
         self,
         cursor: Cursor,
         format_row: Callable[[Any], tuple],
-        rows: Optional[Iterator[Sequence[Any]]] = None,
+        rows: Optional[Generator[Sequence[Any], None, None]] = None,
     ):
         self._cursor = cursor
         self._format_row = format_row
-        self._rows: Iterator[Sequence[Any]] = iter(cursor.fetchone, None) if rows is None else rows
+        self._rows: Optional[Generator[Sequence[Any], None, None]] = (
+            _fetch_one_at_a_time(cursor) if rows is None else rows
+        )
 
     def __iter__(self) -> QueryResultIterator:
         return self
 
     def __next__(self) -> Sequence[Any]:
+        if self._rows is None:
+            raise ValueError("Cannot read rows after the query result was closed")
         return self._format_row(next(self._rows))
+
+    def close(self) -> None:
+        """Stops reading. Rows already fetched but not yet read are let go, and no more rows are fetched. Reading
+        after this raises ``ValueError``.
+
+        ``execute_query_iterate`` calls this when its ``with`` block ends, so a result kept after the block does not
+        keep its last fetched rows in memory.
+        """
+        if self._rows is not None:
+            self._rows.close()
+            self._rows = None
 
     def batches(self, max_rows: int) -> Iterator[list[Sequence[Any]]]:
         """Reads the rest of the rows in lists of at most ``max_rows``.
@@ -104,3 +119,7 @@ class QueryResultIterator:
     def columns(self) -> dict[str, Any]:
         """Returns the columns metadata as a dictionary mapping column names to type codes."""
         return {column[0]: column[1] for column in self._cursor.description}
+
+
+def _fetch_one_at_a_time(cursor: Cursor) -> Generator[Sequence[Any], None, None]:
+    yield from iter(cursor.fetchone, None)

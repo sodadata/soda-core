@@ -1229,7 +1229,10 @@ class SnapshotDataSourceConnection(DataSourceConnection):
             self._record_entry(SnapshotEntry("query_iterate", sql, (rows, normalized_desc)))
             # Yield a fake iterator backed by cached data
             try:
-                yield QueryResultIterator(FakeCursor(rows, cursor_description, len(rows)), format_row=tuple)
+                with contextlib.closing(
+                    QueryResultIterator(FakeCursor(rows, cursor_description, len(rows)), format_row=tuple)
+                ) as iterator:
+                    yield iterator
             finally:
                 logger.debug("SNAPSHOT: record query_iterate generator closed")
             return
@@ -1241,7 +1244,10 @@ class SnapshotDataSourceConnection(DataSourceConnection):
             return  # pragma: no cover
         rows, cursor_description = entry.result
         try:
-            yield QueryResultIterator(FakeCursor(rows, cursor_description, len(rows)), format_row=tuple)
+            with contextlib.closing(
+                QueryResultIterator(FakeCursor(rows, cursor_description, len(rows)), format_row=tuple)
+            ) as iterator:
+                yield iterator
         finally:
             logger.debug("SNAPSHOT: replay query_iterate generator closed")
 

@@ -235,6 +235,16 @@ class TestExecuteQueryIterateStreaming:
         assert cursor.events == [("open batch", 0)]
         assert cursor.closed
 
+    def test_reading_after_the_block_raises_and_opens_no_later_batch(self):
+        cursor = _FakeSnowflakeCursor([[(1,), (2,)], [(3,)]], rowcount=3)
+
+        with _make_connection(cursor).execute_query_iterate("SELECT 1", streaming=True) as rows:
+            next(rows)
+
+        with pytest.raises(ValueError, match="closed"):
+            next(rows)
+        assert cursor.events == [("open batch", 0)]
+
     def test_result_ending_before_the_reported_row_count_raises(self):
         cursor = _FakeSnowflakeCursor([[(1,)], [(2,)]], rowcount=3)
 

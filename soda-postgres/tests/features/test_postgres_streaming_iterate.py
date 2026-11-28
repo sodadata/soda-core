@@ -1,9 +1,10 @@
 """Real-postgres coverage for ``execute_query_iterate(streaming=True)``.
 
-The unit tests (soda-tests/tests/unit/test_query_result_iterator.py) check the call
-shape with a fake cursor. These tests check what only a live postgres can show: the
-named cursor returns every row in order across a thin/fat mix, it does not survive a
-commit, autocommit is refused, and a failed query leaves the connection usable.
+The unit tests (soda-tests/tests/unit/test_query_result_iterator.py) check the reading
+against a fake cursor. These tests check what only a live postgres can show: the
+named cursor returns every row in order across a thin/fat mix, leaving the block early
+ends the read, the cursor does not survive a commit, autocommit is refused, and a failed
+query leaves the connection usable.
 """
 
 from __future__ import annotations
@@ -58,6 +59,18 @@ def test_returns_every_row_in_order_in_batches(data_source_test_helper: DataSour
     assert [row[0] for row in rows] == list(range(_N_ROWS))
     assert len(rows[_FAT_INDEX][1]) == _FAT_BYTES
     assert rows[0][1] == "thin_0"
+
+
+def test_leaving_the_block_early_ends_the_read(data_source_test_helper: DataSourceTestHelper):
+    sql = _select_sql(data_source_test_helper)
+    data_source_impl = data_source_test_helper.data_source_impl
+
+    with data_source_impl.execute_query_iterate(sql, streaming=True) as result:
+        assert next(result)[0] == 0
+
+    with pytest.raises(ValueError, match="closed"):
+        next(result)
+    assert data_source_impl.execute_query("SELECT 1").rows == [(1,)]
 
 
 def test_a_commit_before_the_last_row_ends_the_read_with_an_error(data_source_test_helper: DataSourceTestHelper):

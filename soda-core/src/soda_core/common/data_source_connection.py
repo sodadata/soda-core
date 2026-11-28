@@ -501,8 +501,8 @@ class DataSourceConnection(ABC):
     def execute_query_iterate(
         self, sql: str, log_query: bool = True, streaming: bool = False
     ) -> Iterator[QueryResultIterator]:
-        """Runs ``sql`` and yields its rows as an iterator. Leaving the ``with`` block closes the cursor, also when the
-        caller stops reading early.
+        """Runs ``sql`` and yields its rows as an iterator. Leaving the ``with`` block closes the result and the cursor,
+        also when the caller stops reading early or raises. Reading the result after the block raises an error.
 
         Without ``streaming``, the driver decides how much of the result it holds in memory. Many drivers fetch the
         whole result as soon as the query runs.
@@ -514,7 +514,7 @@ class DataSourceConnection(ABC):
         transaction it started in.
         """
         if streaming:
-            with self._execute_query_iterate_streaming(sql, log_query=log_query) as rows:
+            with self._execute_query_iterate_streaming(sql, log_query=log_query) as rows, contextlib.closing(rows):
                 yield rows
             return
         cursor = self.connection.cursor()
@@ -522,7 +522,8 @@ class DataSourceConnection(ABC):
             logger.debug(f"SQL query iterate:\n{sql}")
         try:
             cursor.execute(sql)
-            yield QueryResultIterator(cursor, self._format_row)
+            with contextlib.closing(QueryResultIterator(cursor, self._format_row)) as rows:
+                yield rows
         finally:
             cursor.close()
 
