@@ -14,6 +14,7 @@ from datetime import datetime, timezone
 from unittest.mock import MagicMock
 
 import pytest
+from soda_core.common.exceptions import SodaCloudException
 from soda_core.common.logs import Location
 from soda_core.common.soda_cloud import SodaCloud, _build_check_collection_results_json_dict
 from soda_core.contracts.contract_verification import (
@@ -336,9 +337,11 @@ def test_send_check_collection_results_non_json_400_is_not_a_customer_rejection(
 
 
 def test_send_check_collection_results_marks_all_failed_when_no_response():
-    """The client swallows transport errors and returns None: that is a send failure, not a crash."""
+    """A request that did not complete is a send failure, not a crash."""
     cloud = SodaCloud.__new__(SodaCloud)
-    cloud._execute_command = MagicMock(return_value=None)
+    cloud._execute_command = MagicMock(
+        side_effect=SodaCloudException("The request to Soda Cloud at cloud.soda.io did not complete")
+    )
 
     results = [_make_result(label="alpha")]
     assert cloud.send_check_collection_results(results=results, wire_source="soda-contract") is None

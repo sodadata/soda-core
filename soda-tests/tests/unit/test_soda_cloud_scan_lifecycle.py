@@ -1,6 +1,7 @@
 from datetime import datetime, timezone
 from unittest.mock import MagicMock, patch
 
+from soda_core.common.exceptions import SodaCloudException
 from soda_core.common.soda_cloud import SodaCloud
 
 # SodaCloud.scan_start / insert_scan_data_batch / scan_end_async: the async
@@ -64,7 +65,7 @@ def test_scan_start_returns_none_on_rejection(mock_execute_command):
 
 @patch.object(SodaCloud, "_execute_command")
 def test_scan_start_returns_none_without_response(mock_execute_command):
-    mock_execute_command.return_value = None
+    mock_execute_command.side_effect = SodaCloudException("The request to Soda Cloud at cloud.soda.io did not complete")
 
     assert _scan_start(_soda_cloud()) is None
 
@@ -112,7 +113,7 @@ def test_insert_scan_data_batch_returns_false_when_rejected(mock_execute_command
 
 @patch.object(SodaCloud, "_execute_command")
 def test_insert_scan_data_batch_returns_false_without_response(mock_execute_command):
-    mock_execute_command.return_value = None
+    mock_execute_command.side_effect = SodaCloudException("The request to Soda Cloud at cloud.soda.io did not complete")
 
     assert _soda_cloud().insert_scan_data_batch({"type": "sodaCoreInsertScanResults"}, scan_reference="r") is False
 
@@ -136,7 +137,7 @@ def test_scan_end_async_rejected_returns_false(mock_execute_command):
 
 @patch.object(SodaCloud, "_execute_command")
 def test_scan_end_async_without_response_returns_false(mock_execute_command):
-    mock_execute_command.return_value = None
+    mock_execute_command.side_effect = SodaCloudException("The request to Soda Cloud at cloud.soda.io did not complete")
 
     assert _soda_cloud().scan_end_async("org/ref-1") is False
 
