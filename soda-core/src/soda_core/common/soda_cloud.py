@@ -8,6 +8,8 @@ import math
 import os
 import random
 import re
+import ssl
+import traceback
 from dataclasses import dataclass
 from datetime import date, datetime, time, timedelta, timezone
 from decimal import Decimal
@@ -293,15 +295,33 @@ def is_idempotent_command(command: dict) -> bool:
 
 def failed_before_sending(error: Exception) -> bool:
     """True when the request never left this machine: the connection could not be opened (refused,
-    DNS failure, connect timeout). A TLS error or a dropped connection gives no such guarantee, because
-    it can also happen after the body was sent."""
+    DNS failure, connect timeout) or the TLS handshake failed. Any other TLS error or a dropped
+    connection gives no such guarantee, because it can also happen after the body was sent."""
     if isinstance(error, requests.exceptions.ConnectTimeout):
         return True
-    if isinstance(error, requests.exceptions.ConnectionError) and not isinstance(error, requests.exceptions.SSLError):
+    if isinstance(error, requests.exceptions.SSLError):
+        return failed_during_tls_handshake(error)
+    if isinstance(error, requests.exceptions.ConnectionError):
         reason = getattr(error.args[0], "reason", None) if error.args else None
         # NewConnectionError and NameResolutionError are both ConnectTimeoutError subclasses.
         return isinstance(reason, urllib3.exceptions.ConnectTimeoutError)
     return False
+
+
+def failed_during_tls_handshake(error: requests.exceptions.SSLError) -> bool:
+    """True when the TLS handshake itself failed. urllib3 finishes the handshake before it writes the
+    request, so Soda Cloud received nothing. requests raises the same SSLError when the connection
+    breaks after the request was sent. The only difference is where the ssl error inside it was
+    raised: after a failed handshake its traceback passes through ssl's do_handshake. An error that
+    does not have exactly this shape gives False."""
+    max_retry_error = error.args[0] if error.args else None
+    urllib3_ssl_error = getattr(max_retry_error, "reason", None)
+    if not isinstance(urllib3_ssl_error, urllib3.exceptions.SSLError) or not urllib3_ssl_error.args:
+        return False
+    ssl_error = urllib3_ssl_error.args[0]
+    if not isinstance(ssl_error, ssl.SSLError):
+        return False
+    return any(frame.f_code.co_name == "do_handshake" for frame, _ in traceback.walk_tb(ssl_error.__traceback__))
 
 
 def retry_after_seconds(response: Response) -> float:

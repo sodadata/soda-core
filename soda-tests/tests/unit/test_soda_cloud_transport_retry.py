@@ -7,6 +7,7 @@ again when it provably never left this machine.
 
 import logging
 import socket
+import ssl
 import threading
 from time import monotonic as real_monotonic
 from typing import Iterator, Union
@@ -38,6 +39,43 @@ def waits(monkeypatch) -> list[float]:
 
 def _ssl_eof() -> requests.exceptions.SSLError:
     return requests.exceptions.SSLError("[SSL: UNEXPECTED_EOF_WHILE_READING] EOF occurred in violation of protocol")
+
+
+def _ssl_eof_while_reading_the_answer() -> requests.exceptions.SSLError:
+    """The same chain of exceptions as a cut-off TLS handshake, but the ssl error comes from reading
+    the answer, so the request was already sent."""
+
+    def recv_into():
+        raise ssl.SSLEOFError(8, "[SSL: UNEXPECTED_EOF_WHILE_READING] EOF occurred in violation of protocol")
+
+    try:
+        recv_into()
+    except ssl.SSLEOFError as e:
+        ssl_error = e
+    reason = urllib3.exceptions.SSLError(ssl_error)
+    return requests.exceptions.SSLError(urllib3.exceptions.MaxRetryError(None, "/api/command", reason))
+
+
+@pytest.fixture
+def tls_handshake_error() -> requests.exceptions.SSLError:
+    """What requests raises when the other side hangs up during the TLS handshake, taken from a real
+    connection."""
+    server = socket.socket()
+    server.bind(("127.0.0.1", 0))
+    server.listen(1)
+
+    def hang_up_during_handshake():
+        connection, _ = server.accept()
+        # Read the client hello first: closing with unread data resets the connection instead.
+        connection.recv(65536)
+        connection.close()
+
+    threading.Thread(target=hang_up_during_handshake, daemon=True).start()
+    cloud = SodaCloud(host="unused", api_key_id="id", api_key_secret="secret", token="t", port=None, scheme="https")
+    with pytest.raises(requests.exceptions.SSLError) as raised:
+        cloud._http_post(url=f"https://127.0.0.1:{server.getsockname()[1]}/api/command", json={})
+    server.close()
+    return raised.value
 
 
 def _connection_refused() -> requests.exceptions.ConnectionError:
@@ -141,6 +179,33 @@ def test_a_results_upload_is_sent_again_when_it_never_left_this_machine(waits, e
     assert cloud.attempts == 2
 
 
+@pytest.mark.parametrize(
+    "send_command",
+    [
+        pytest.param(lambda cloud: cloud.scan_end_async(scan_reference="org/ref-1"), id="sodaCoreScanEndAsync"),
+        pytest.param(
+            lambda cloud: cloud.insert_scan_results({"type": "sodaCoreInsertScanResults", "definitionName": "my_scan"}),
+            id="sodaCoreInsertScanResults",
+        ),
+        pytest.param(
+            lambda cloud: cloud.insert_scan_data_batch({"definitionName": "my_scan"}, scan_reference="org/ref-1"),
+            id="sodaCoreInsertScanDataBatch",
+        ),
+    ],
+)
+def test_a_command_that_must_not_arrive_twice_is_sent_again_after_a_cut_off_tls_handshake(
+    waits, caplog, tls_handshake_error, send_command
+):
+    caplog.set_level(logging.INFO)
+    cloud = _FlakyCloud([tls_handshake_error, MockResponse(status_code=200, json_object={})])
+
+    assert send_command(cloud) is True
+
+    assert cloud.attempts == 2
+    assert waits == [pytest.approx(TRANSPORT_RETRY_DELAYS_SECONDS[0] * 1.3)]
+    assert not _messages(caplog, logging.ERROR) and not _messages(caplog, logging.CRITICAL)
+
+
 def test_login_is_sent_again_after_a_transport_error(waits):
     cloud = _FlakyCloud([_ssl_eof(), MockResponse(status_code=200, json_object={"token": "fresh"}), _scan_started()])
     cloud.token = None
@@ -155,6 +220,7 @@ def test_login_is_sent_again_after_a_transport_error(waits):
         pytest.param(_connection_refused(), True, id="refused"),
         pytest.param(requests.exceptions.ConnectTimeout("connect timed out"), True, id="connect timeout"),
         pytest.param(_ssl_eof(), False, id="tls error: may be after the body was sent"),
+        pytest.param(_ssl_eof_while_reading_the_answer(), False, id="tls error while reading the answer"),
         pytest.param(requests.exceptions.ReadTimeout("read timed out"), False, id="read timeout"),
         pytest.param(requests.exceptions.ConnectionError("connection aborted"), False, id="aborted"),
         pytest.param(requests.exceptions.ChunkedEncodingError("broken"), False, id="broken answer"),
@@ -162,6 +228,10 @@ def test_login_is_sent_again_after_a_transport_error(waits):
 )
 def test_failed_before_sending(error, expected):
     assert failed_before_sending(error) is expected
+
+
+def test_a_cut_off_tls_handshake_counts_as_failed_before_sending(tls_handshake_error):
+    assert failed_before_sending(tls_handshake_error) is True
 
 
 @pytest.fixture
