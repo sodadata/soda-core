@@ -65,3 +65,12 @@ def test_test_soda_cloud_returns_none(mock_yaml_source_cls):
         exit_code = handle_test_soda_cloud("sc.yaml")
 
     assert exit_code == ExitCode.LOG_ERRORS
+
+
+def test_test_soda_cloud_reports_a_cloud_it_cannot_reach(tmp_path):
+    soda_cloud_file = tmp_path / "sc.yaml"
+    soda_cloud_file.write_text("soda_cloud:\n  host: unreachable.soda.io\n  api_key_id: id\n  api_key_secret: secret\n")
+    with patch("soda_core.common.soda_cloud.SodaCloud._http_post", side_effect=ConnectionError("down")):
+        exit_code = handle_test_soda_cloud(str(soda_cloud_file))
+
+    assert exit_code == ExitCode.LOG_ERRORS
