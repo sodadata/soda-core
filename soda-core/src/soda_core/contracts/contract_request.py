@@ -42,7 +42,9 @@ def fetch_contract_proposal(
         "contractRequestNumber": request_number,
         "proposalNumber": proposal_number,
     }
-    response = soda_cloud._execute_query(query, request_log_name="fetch_contract_proposal")
+    response = soda_cloud._require_response(
+        soda_cloud._execute_query(query, request_log_name="fetch_contract_proposal")
+    )
     response_json = response.json()
 
     if response.status_code != 200:
@@ -64,7 +66,9 @@ def push_contract_proposal(
         "proposalContents": contents,
         "message": message,
     }
-    response = soda_cloud._execute_command(command, request_log_name="push_contract_proposal")
+    response = soda_cloud._require_response(
+        soda_cloud._execute_command(command, request_log_name="push_contract_proposal")
+    )
     response_json = response.json()
 
     if response.status_code != 200:
@@ -80,7 +84,9 @@ def transition_contract_request(soda_cloud: SodaCloud, request_number: int, stat
         "contractRequestNumber": request_number,
         "status": status.value,
     }
-    response = soda_cloud._execute_command(command, request_log_name="transition_contract_request")
+    response = soda_cloud._require_response(
+        soda_cloud._execute_command(command, request_log_name="transition_contract_request")
+    )
     response_json = response.json()
 
     if response.status_code != 200:

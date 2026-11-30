@@ -1905,14 +1905,14 @@ class SodaCloud:
             max_wait: timedelta = blocking_timeout - datetime.now()
             logger.debug(f"Polling for migration '{migration_id}' status.  Attempt {attempt}. Max wait: {max_wait}")
             response = self._get_migration_status(migration_id)
-            logger.debug(f"Migration status response: {json.dumps(response.text)}")
             if not response:
                 logger.error(f"Failed to poll remote migration status. " f"Response: {response}")
                 continue
+            logger.debug(f"Migration status response: {json.dumps(response.text)}")
 
             response_body_dict: Optional[dict] = response.json() if response else None
 
-            if "migration" not in response_body_dict and "state" not in response["migration"]:
+            if "migration" not in response_body_dict or "state" not in response_body_dict["migration"]:
                 logger.debug("Unable to parse the Cloud response. Retry in 5 seconds.")
                 sleep(5)
                 continue

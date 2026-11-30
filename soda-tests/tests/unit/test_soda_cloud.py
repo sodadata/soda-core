@@ -32,6 +32,7 @@ from soda_core.common.exceptions import (
 )
 from soda_core.common.soda_cloud import (
     ContractSkeletonGenerationState,
+    MigrationStatus,
     SodaCloud,
     _build_check_collection_results_json_dict,
     _build_diagnostics_json_dict,
@@ -41,6 +42,12 @@ from soda_core.common.soda_cloud import (
 )
 from soda_core.common.yaml import ContractYamlSource, SodaCloudYamlSource
 from soda_core.contracts.contract_publication import ContractPublicationResult
+from soda_core.contracts.contract_request import (
+    RequestStatus,
+    fetch_contract_proposal,
+    push_contract_proposal,
+    transition_contract_request,
+)
 from soda_core.contracts.contract_verification import (
     CheckOutcome,
     CheckResult,
@@ -1215,8 +1222,17 @@ def test_log_records_reach_soda_cloud_with_a_level_it_knows(levelno, level):
     [
         lambda cloud: cloud.fetch_contract(DatasetIdentifier.parse("ds/schema/orders")),
         lambda cloud: cloud.post_processing_update("diagnosticWarehouse", "scan-id", PostProcessingStageState.FAILED),
+        lambda cloud: fetch_contract_proposal(cloud, request_number=1),
+        lambda cloud: push_contract_proposal(cloud, request_number=1, contents="dataset: ds/schema/orders"),
+        lambda cloud: transition_contract_request(cloud, request_number=1, status=RequestStatus.DONE),
     ],
-    ids=["fetch_contract", "post_processing_update"],
+    ids=[
+        "fetch_contract",
+        "post_processing_update",
+        "fetch_contract_proposal",
+        "push_contract_proposal",
+        "transition_contract_request",
+    ],
 )
 def test_a_cloud_call_whose_request_did_not_complete_raises_a_soda_cloud_exception(send):
     soda_cloud = MockSodaCloud([])
@@ -1224,6 +1240,19 @@ def test_a_cloud_call_whose_request_did_not_complete_raises_a_soda_cloud_excepti
         with pytest.raises(SodaCloudException) as exc:
             send(soda_cloud)
     assert str(exc.value) == "The request to Soda Cloud at mock.soda.io did not complete"
+
+
+def test_migration_poll_status_retries_a_poll_that_did_not_complete_or_carried_no_state():
+    soda_cloud = MockSodaCloud([])
+    polls = [
+        None,
+        MockResponse(json_object={}),
+        MockResponse(json_object={"migration": {"state": MigrationStatus.COMPLETED_MIGRATION.value}}),
+    ]
+    with mock.patch.object(soda_cloud, "_get_migration_status", side_effect=polls), mock.patch(
+        "soda_core.common.soda_cloud.sleep"
+    ):
+        assert soda_cloud.migration_poll_status("migration-id") == MigrationStatus.COMPLETED_MIGRATION
 
 
 def test_execute_command_with_a_refused_api_key_raises_the_authentication_failure():
