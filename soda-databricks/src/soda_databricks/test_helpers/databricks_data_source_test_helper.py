@@ -19,6 +19,10 @@ class DatabricksDataSourceTestHelper(DataSourceTestHelper):
         """
         Called in _create_data_source_impl to initialized self.data_source_impl
         self.database_name and self.schema_name are available if appropriate for the data source type
+
+        Telemetry is off. With it on, the Databricks connector calls Databricks in the background to
+        fetch a feature flag and to send telemetry. When Databricks rate limits those calls, the connector
+        logs an error on its own logger, and tests that fail on any logged error fail at random.
         """
         return f"""
             type: databricks
@@ -28,4 +32,5 @@ class DatabricksDataSourceTestHelper(DataSourceTestHelper):
                 http_path: {os.getenv("DATABRICKS_HTTP_PATH")}
                 access_token: {os.getenv("DATABRICKS_TOKEN")}
                 catalog: {os.getenv("DATABRICKS_CATALOG", "unity_catalog")}
+                enable_telemetry: false
         """
