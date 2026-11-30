@@ -172,7 +172,7 @@ class SqlServerSqlDialect(SqlDialect, sqlglot_dialect="tsql"):
         return True
 
     def schema_information_schema(self) -> str | None:
-        # A case-sensitive or Turkish database collation resolves the INFORMATION_SCHEMA names only in uppercase.
+        # A case-sensitive database collation resolves the INFORMATION_SCHEMA names only in uppercase.
         return "INFORMATION_SCHEMA"
 
     def table_tables(self) -> str:

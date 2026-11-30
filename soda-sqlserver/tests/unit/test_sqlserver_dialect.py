@@ -3,7 +3,14 @@ from datetime import date
 import pytest
 from soda_core.common.dataset_identifier import DatasetIdentifier
 from soda_core.common.metadata_types import DbSchemaDataSourceNamespace, SqlDataType
-from soda_core.common.sql_ast import COUNT, CREATE_TABLE_COLUMN, LIMIT, STAR
+from soda_core.common.sql_ast import (
+    COUNT,
+    CREATE_INDEX_IF_NOT_EXISTS,
+    CREATE_SCHEMA_IF_NOT_EXISTS,
+    CREATE_TABLE_COLUMN,
+    LIMIT,
+    STAR,
+)
 from soda_core.common.sql_dialect import COLUMN, FROM, RANDOM, REGEX_LIKE, SELECT
 from soda_core.common.statements.metadata_tables_query import MetadataTablesQuery
 from soda_sqlserver.common.data_sources.sqlserver_data_source import SqlServerSqlDialect
@@ -445,4 +452,13 @@ def test_primary_keys_metadata_query_uses_uppercase_information_schema_names():
 
 
 def test_sys_catalog_views_stay_lowercase():
-    assert "FROM    sys.schemas" in SqlServerSqlDialect().create_schema_if_not_exists_sql(["soda_db", "sales"])
+    dialect = SqlServerSqlDialect()
+    for sql in [
+        dialect.create_schema_if_not_exists_sql(["soda_db", "sales"]),
+        dialect.build_create_schema_sql(CREATE_SCHEMA_IF_NOT_EXISTS(prefixes=["soda_db", "sales"])),
+        dialect.build_create_schema_sql(CREATE_SCHEMA_IF_NOT_EXISTS(prefixes=["", "sales"])),
+        dialect.build_create_index_sql(CREATE_INDEX_IF_NOT_EXISTS("i", "[soda_db].[sales].[customers]", ["id"])),
+        dialect.build_create_index_sql(CREATE_INDEX_IF_NOT_EXISTS("i", "[sales].[customers]", ["id"])),
+    ]:
+        assert "sys." in sql, sql
+        assert "SYS." not in sql, sql
