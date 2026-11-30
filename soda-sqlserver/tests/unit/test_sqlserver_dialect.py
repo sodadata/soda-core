@@ -2,10 +2,12 @@ from datetime import date
 
 import pytest
 from soda_core.common.dataset_identifier import DatasetIdentifier
-from soda_core.common.metadata_types import SqlDataType
+from soda_core.common.metadata_types import DbSchemaDataSourceNamespace, SqlDataType
 from soda_core.common.sql_ast import COUNT, CREATE_TABLE_COLUMN, LIMIT, STAR
 from soda_core.common.sql_dialect import COLUMN, FROM, RANDOM, REGEX_LIKE, SELECT
+from soda_core.common.statements.metadata_tables_query import MetadataTablesQuery
 from soda_sqlserver.common.data_sources.sqlserver_data_source import SqlServerSqlDialect
+from soda_sqlserver.test_helpers.sqlserver_data_source_test_helper import SqlServerDataSourceTestHelper
 
 
 def test_random():
@@ -406,3 +408,41 @@ def test_pagination_clause_sql_renders_in_tsql_order():
 
 def test_get_large_numeric_cast_type_name_is_float():
     assert SqlServerSqlDialect().get_large_numeric_cast_type_name() == "float"
+
+
+_SALES = DbSchemaDataSourceNamespace(database="soda_db", schema="sales")
+
+
+def test_tables_metadata_query_uses_uppercase_information_schema_names():
+    dialect = SqlServerSqlDialect()
+    query = MetadataTablesQuery(sql_dialect=dialect, data_source_connection=None)
+    sql = dialect.build_select_sql(query.build_sql_statement(database_name="soda_db", schema_name="sales"))
+    assert "FROM [soda_db].[INFORMATION_SCHEMA].[TABLES]" in sql
+    assert "[table_name]" in sql
+
+
+def test_columns_metadata_query_uses_uppercase_information_schema_names():
+    sql = SqlServerSqlDialect().build_columns_metadata_query_str(table_namespace=_SALES, table_name="customers")
+    assert "FROM [soda_db].[INFORMATION_SCHEMA].[COLUMNS]" in sql
+    assert "[column_name]" in sql
+
+
+def test_schemas_metadata_query_uses_uppercase_information_schema_names():
+    sql = SqlServerSqlDialect().build_schemas_metadata_query_str(table_namespace=_SALES, filter_on_schema_name="sales")
+    assert "FROM [soda_db].[INFORMATION_SCHEMA].[SCHEMATA]" in sql
+    assert "[schema_name]" in sql
+
+
+def test_primary_keys_metadata_query_uses_uppercase_information_schema_names():
+    data_source_impl = SqlServerDataSourceTestHelper("unit_test").data_source_impl
+    query = data_source_impl.create_metadata_primary_keys_query()
+    sql = data_source_impl.sql_dialect.build_select_sql(
+        query.build_sql_statement(table_namespace=_SALES, table_names=["customers"])
+    )
+    assert "FROM [soda_db].[INFORMATION_SCHEMA].[TABLE_CONSTRAINTS]" in sql
+    assert "JOIN [soda_db].[INFORMATION_SCHEMA].[KEY_COLUMN_USAGE]" in sql
+    assert "[constraint_type]" in sql
+
+
+def test_sys_catalog_views_stay_lowercase():
+    assert "FROM    sys.schemas" in SqlServerSqlDialect().create_schema_if_not_exists_sql(["soda_db", "sales"])
