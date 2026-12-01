@@ -425,19 +425,19 @@ def test_tables_metadata_query_uses_uppercase_information_schema_names():
     query = MetadataTablesQuery(sql_dialect=dialect, data_source_connection=None)
     sql = dialect.build_select_sql(query.build_sql_statement(database_name="soda_db", schema_name="sales"))
     assert "FROM [soda_db].[INFORMATION_SCHEMA].[TABLES]" in sql
-    assert "[table_name]" in sql
+    assert "LOWER([TABLE_SCHEMA]) = 'sales'" in sql
 
 
 def test_columns_metadata_query_uses_uppercase_information_schema_names():
     sql = SqlServerSqlDialect().build_columns_metadata_query_str(table_namespace=_SALES, table_name="customers")
     assert "FROM [soda_db].[INFORMATION_SCHEMA].[COLUMNS]" in sql
-    assert "[column_name]" in sql
+    assert "[TABLE_NAME] = 'customers'" in sql
 
 
 def test_schemas_metadata_query_uses_uppercase_information_schema_names():
     sql = SqlServerSqlDialect().build_schemas_metadata_query_str(table_namespace=_SALES, filter_on_schema_name="sales")
     assert "FROM [soda_db].[INFORMATION_SCHEMA].[SCHEMATA]" in sql
-    assert "[schema_name]" in sql
+    assert "[SCHEMA_NAME] = 'sales'" in sql
 
 
 def test_primary_keys_metadata_query_uses_uppercase_information_schema_names():
@@ -448,7 +448,7 @@ def test_primary_keys_metadata_query_uses_uppercase_information_schema_names():
     )
     assert "FROM [soda_db].[INFORMATION_SCHEMA].[TABLE_CONSTRAINTS]" in sql
     assert "JOIN [soda_db].[INFORMATION_SCHEMA].[KEY_COLUMN_USAGE]" in sql
-    assert "[constraint_type]" in sql
+    assert "[constraints].[CONSTRAINT_TYPE] = 'PRIMARY KEY'" in sql
 
 
 def test_sys_catalog_views_stay_lowercase():

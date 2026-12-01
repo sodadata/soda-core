@@ -78,9 +78,6 @@ class FabricSqlDialect(SqlServerSqlDialect, sqlglot_dialect="fabric"):
         values_sql: str = "SELECT " + ", ".join([self.literal(value) for value in values.values])
         return values_sql
 
-    def default_casify(self, identifier: str) -> str:
-        return identifier.upper()
-
     def literal_datetime_with_tz(self, datetime: datetime):
         # Fabric does not support datetimeoffset (for timezones)
         # So we will convert the timestamp to UTC and then convert it to a string

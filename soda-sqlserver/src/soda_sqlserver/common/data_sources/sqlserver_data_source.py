@@ -60,7 +60,6 @@ from soda_core.common.sql_ast import (
     seconds_per_time_bucket,
 )
 from soda_core.common.sql_dialect import SqlDialect
-from soda_core.common.statements.metadata_primary_keys_query import MetadataPrimaryKeysQuery
 from soda_sqlserver.common.data_sources.sqlserver_data_source_connection import (
     SqlServerDataSource as SqlServerDataSourceModel,
 )
@@ -91,15 +90,6 @@ _NAME_PART_PATTERN = r"(?:\[(?:[^\]]|\]\])*\]|[^.\[\]]*)"
 THREE_PART_NAME_PATTERN = re.compile(rf"({_NAME_PART_PATTERN})\.{_NAME_PART_PATTERN}\.{_NAME_PART_PATTERN}")
 
 
-class SqlServerMetadataPrimaryKeysQuery(MetadataPrimaryKeysQuery):
-    # Uppercase for the reason given at SqlServerSqlDialect.schema_information_schema.
-    def table_table_constraints(self) -> str:
-        return "TABLE_CONSTRAINTS"
-
-    def table_key_column_usage(self) -> str:
-        return "KEY_COLUMN_USAGE"
-
-
 class SqlServerDataSourceImpl(DataSourceImpl, model_class=SqlServerDataSourceModel):
     def __init__(self, data_source_model: SqlServerDataSourceModel, connection: Optional[DataSourceConnection] = None):
         super().__init__(data_source_model=data_source_model, connection=connection)
@@ -113,11 +103,6 @@ class SqlServerDataSourceImpl(DataSourceImpl, model_class=SqlServerDataSourceMod
     def _create_data_source_connection(self) -> DataSourceConnection:
         return SqlServerDataSourceConnection(
             name=self.data_source_model.name, connection_properties=self.data_source_model.connection_properties
-        )
-
-    def create_metadata_primary_keys_query(self) -> MetadataPrimaryKeysQuery:
-        return SqlServerMetadataPrimaryKeysQuery(
-            sql_dialect=self.sql_dialect, data_source_connection=self.data_source_connection
         )
 
     def open_connection(self) -> None:
@@ -171,18 +156,9 @@ class SqlServerSqlDialect(SqlDialect, sqlglot_dialect="tsql"):
         # information_schema constraint views, with the standard PRIMARY KEY (...) DDL.
         return True
 
-    def schema_information_schema(self) -> str | None:
+    def default_casify(self, identifier: str) -> str:
         # A case-sensitive database collation resolves the INFORMATION_SCHEMA names only in uppercase.
-        return "INFORMATION_SCHEMA"
-
-    def table_tables(self) -> str:
-        return "TABLES"
-
-    def table_columns(self) -> str:
-        return "COLUMNS"
-
-    def table_schemata(self) -> str:
-        return "SCHEMATA"
+        return identifier.upper()
 
     def get_large_numeric_cast_type_name(self) -> Optional[str]:
         """CAST aggregate args to float: T-SQL's AVG over an integer column returns an
