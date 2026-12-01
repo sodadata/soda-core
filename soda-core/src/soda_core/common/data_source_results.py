@@ -110,6 +110,8 @@ class QueryResultIterator:
 
         This reads the same rows as iterating, so it does not run the query again. ``max_rows`` sets only the size of
         the lists handed back. How many rows the driver fetches from the database at a time is up to the connection.
+        A list holds ``max_rows`` rows however wide they are, so with wide rows a list can take far more memory than
+        one fetch from the database.
         """
         if max_rows < 1:
             raise ValueError(f"max_rows must be at least 1, not {max_rows}")
