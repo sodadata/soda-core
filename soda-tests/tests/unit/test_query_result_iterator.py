@@ -269,13 +269,18 @@ class TestPostgresStreaming:
         connection.connection.rollback.assert_called_once()
         assert cursor.closed
 
-    def test_an_error_of_the_caller_does_not_roll_back(self):
+    @pytest.mark.parametrize(
+        "caller_error",
+        [KeyError("caller"), psycopg.errors.UniqueViolation("caller")],
+        ids=["any error", "psycopg error"],
+    )
+    def test_an_error_of_the_caller_does_not_roll_back(self, caller_error):
         cursor = _FakeCursor([(1,)])
         connection = _postgres(cursor)
 
-        with pytest.raises(KeyError):
+        with pytest.raises(type(caller_error)):
             with connection.execute_query_iterate("SELECT 1", streaming=True):
-                raise KeyError("caller")
+                raise caller_error
 
         connection.connection.rollback.assert_not_called()
         assert cursor.closed

@@ -214,6 +214,9 @@ class PostgresDataSourceConnection(DataSourceConnection):
 
         A server-side cursor needs a transaction, so a connection in autocommit
         mode raises instead of falling back to reading the whole result.
+
+        A failed query or fetch rolls back. An error raised by the caller's own
+        code inside the ``with`` block does not, even when it is a psycopg error.
         """
         if self.connection.autocommit:
             raise SodaCoreException(
@@ -223,13 +226,26 @@ class PostgresDataSourceConnection(DataSourceConnection):
         cursor_name = f"soda_stream_{uuid.uuid4().hex[:12]}"
         if log_query:
             logger.debug(f"SQL query iterate (server-side cursor {cursor_name}):\n{sql}")
+        cursor = self.connection.cursor(name=cursor_name)
         try:
-            with self.connection.cursor(name=cursor_name) as cursor:
+            with self._rollback_on_error():
                 cursor.execute(sql)
-                yield QueryResultIterator(cursor, self._format_row, rows=_fetch_in_byte_budgeted_batches(cursor))
+            yield QueryResultIterator(cursor, self._format_row, rows=self._fetch_rolling_back_on_error(cursor))
+        finally:
+            with self._rollback_on_error():
+                cursor.close()
+
+    def _fetch_rolling_back_on_error(self, cursor: psycopg.ServerCursor) -> Generator[tuple, None, None]:
+        with self._rollback_on_error():
+            yield from _fetch_in_byte_budgeted_batches(cursor)
+
+    @contextlib.contextmanager
+    def _rollback_on_error(self) -> Iterator[None]:
+        """Rolls back on a psycopg error of the statements inside, like the other postgres query methods: a failed
+        statement aborts the transaction, and the rollback leaves the connection usable."""
+        try:
+            yield
         except psycopg.errors.Error:
-            # A failed statement aborts the transaction, so roll back to leave the
-            # connection usable, like the other postgres query methods.
             self.rollback()
             raise
 
