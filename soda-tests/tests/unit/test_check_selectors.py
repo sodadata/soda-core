@@ -599,3 +599,10 @@ class TestCheckSelectorNegation:
         assert CheckSelector.all_match(selectors, _make_check_impl(column_name=None))
         assert CheckSelector.all_match(selectors, _make_check_impl(column_name="name"))
         assert not CheckSelector.all_match(selectors, _make_check_impl(column_name="id"))
+
+
+def test_check_selector_is_defined_in_a_public_module():
+    from soda_core.contracts.impl import check_selector as impl_module
+
+    assert CheckSelector.__module__ == "soda_core.contracts.check_selector"
+    assert impl_module.CheckSelector is CheckSelector
