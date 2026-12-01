@@ -299,6 +299,7 @@ def test_results_publish_onto_a_dataset_soda_cloud_does_not_have_yet(spark, data
 
     assert _publish(soda_cloud, data_source, _contract(name), name).is_passed
     assert _results_upload(soda_cloud)["defaultDataSource"] == DATA_SOURCE_NAME
+    assert _results_upload(soda_cloud)["defaultDataSourceProperties"] == {"type": "sparkdf"}
 
 
 # Spark Connect can't share a process with the classic session above, so this runs in its own.

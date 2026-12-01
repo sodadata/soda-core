@@ -1194,7 +1194,8 @@ class CheckCollectionImpl:
         data source in Soda Cloud is of a type the data source may stand in for. A configuration without a type, from a
         backend that doesn't send it, is refused."""
         if self.dataset_configuration is None:
-            # Soda Cloud returns no configuration for a dataset it doesn't have, and publishing creates it.
+            # No configuration: Soda Cloud lacks the dataset, and publishing creates it. It is also what Soda Cloud
+            # returns when it has the data source but not this table, so the type can't be checked here.
             return
         cloud_type: Optional[str] = self.dataset_configuration.data_source_type
         allowed: frozenset[str] = data_source_impl.CLOUD_DATA_SOURCE_TYPES_FOR_EXECUTION_DATASET
