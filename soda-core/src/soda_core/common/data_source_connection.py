@@ -11,6 +11,7 @@ from typing import Any, Callable, Optional
 from zoneinfo import ZoneInfo, ZoneInfoNotFoundError
 
 from soda_core.common.data_source_results import QueryResult, QueryResultIterator
+from soda_core.common.exceptions import StreamingNotSupportedError
 from soda_core.common.logging_constants import soda_logger
 
 logger: logging.Logger = soda_logger
@@ -512,8 +513,8 @@ class DataSourceConnection(ABC):
 
         With ``streaming=True``, the rows come from the database a part at a time, so memory stays at about one part
         however large the result is. This does not depend on ``MEMORY_OPTIMIZED_DRIVER_ENABLED``. A connection that
-        cannot stream raises an error instead of reading the whole result; ``supports_streaming_fetch`` says which
-        ones can. Read the rows before committing or rolling back on this connection: a streaming read may need the
+        cannot stream raises ``StreamingNotSupportedError`` instead of reading the whole result;
+        ``supports_streaming_fetch`` says which ones can. Read the rows before committing or rolling back on this connection: a streaming read may need the
         transaction it started in.
         """
         if streaming:
@@ -534,7 +535,7 @@ class DataSourceConnection(ABC):
     def _execute_query_iterate_streaming(self, sql: str, log_query: bool) -> Iterator[QueryResultIterator]:
         """The streaming read behind ``execute_query_iterate(streaming=True)``. A connection that overrides this also
         returns ``True`` from ``supports_streaming_fetch``."""
-        raise NotImplementedError(f"{type(self).__name__} cannot stream the rows of a query")
+        raise StreamingNotSupportedError(f"{type(self).__name__} cannot stream the rows of a query")
         yield  # pragma: no cover - makes this a generator, so the error comes on entering the with block
 
     def commit(self) -> None:

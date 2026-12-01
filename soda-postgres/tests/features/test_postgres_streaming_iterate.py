@@ -13,7 +13,7 @@ import psycopg
 import pytest
 from helpers.data_source_test_helper import DataSourceTestHelper
 from helpers.test_table import TestTableSpecification
-from soda_core.common.exceptions import SodaCoreException
+from soda_core.common.exceptions import StreamingNotSupportedError
 
 _N_ROWS = 25
 _FAT_INDEX = 12
@@ -119,7 +119,7 @@ def test_autocommit_is_refused(data_source_test_helper: DataSourceTestHelper):
     raw_connection.rollback()  # no open transaction, so autocommit can be set
     raw_connection.autocommit = True
     try:
-        with pytest.raises(SodaCoreException, match="autocommit"):
+        with pytest.raises(StreamingNotSupportedError, match="autocommit"):
             with data_source_impl.execute_query_iterate(sql, streaming=True):
                 pass  # pragma: no cover - never entered
     finally:

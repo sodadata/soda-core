@@ -16,7 +16,7 @@ from soda_core.common.data_source_connection import (
     parse_session_timezone,
 )
 from soda_core.common.data_source_results import QueryResult, QueryResultIterator
-from soda_core.common.exceptions import SodaCoreException
+from soda_core.common.exceptions import StreamingNotSupportedError
 from soda_core.common.logging_constants import soda_logger
 from soda_core.common.value_size import estimate_value_size
 from soda_core.model.data_source.data_source import DataSourceBase
@@ -219,7 +219,7 @@ class PostgresDataSourceConnection(DataSourceConnection):
         code inside the ``with`` block does not, even when it is a psycopg error.
         """
         if self.connection.autocommit:
-            raise SodaCoreException(
+            raise StreamingNotSupportedError(
                 f"Cannot stream the rows of a query on '{self.name}': the connection is in autocommit mode, "
                 "and Postgres needs a transaction for a server-side cursor"
             )

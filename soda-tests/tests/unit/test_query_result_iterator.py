@@ -16,7 +16,7 @@ import psycopg
 import pytest
 from soda_core.common.data_source_connection import DataSourceConnection
 from soda_core.common.data_source_results import QueryResultIterator
-from soda_core.common.exceptions import SodaCoreException
+from soda_core.common.exceptions import StreamingNotSupportedError
 from soda_postgres.common.data_sources.postgres_data_source_connection import PostgresDataSourceConnection
 
 
@@ -202,7 +202,7 @@ class TestExecuteQueryIterate:
         cursor = _FakeCursor([(1,)])
         connection = _PlainConnection(cursor)
 
-        with pytest.raises(NotImplementedError):
+        with pytest.raises(StreamingNotSupportedError):
             with connection.execute_query_iterate("SELECT 1", streaming=True):
                 pass  # pragma: no cover - never entered
 
@@ -267,7 +267,7 @@ class TestPostgresStreaming:
         cursor = _FakeCursor([(1,)])
         connection = _postgres(cursor, autocommit=True)
 
-        with pytest.raises(SodaCoreException, match="autocommit"):
+        with pytest.raises(StreamingNotSupportedError, match="autocommit"):
             with connection.execute_query_iterate("SELECT 1", streaming=True):
                 pass  # pragma: no cover - never entered
 
