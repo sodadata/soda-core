@@ -82,8 +82,17 @@ class QueryResultIterator:
 
     def __next__(self) -> Sequence[Any]:
         if self._rows is None:
-            raise ValueError("Cannot read rows after the query result was closed")
-        return self._format_row(next(self._rows))
+            raise ValueError("Cannot read rows after the query result was closed or a read failed")
+        try:
+            row = next(self._rows)
+        except StopIteration:
+            raise
+        except BaseException:
+            # A generator that raised cannot go on, and would only end the rows early from here on. Later reads raise
+            # instead, so a caller that catches the error does not take a partial result for the whole one.
+            self._rows = None
+            raise
+        return self._format_row(row)
 
     def close(self) -> None:
         """Stops reading. Rows already fetched but not yet read are let go, and no more rows are fetched. Reading

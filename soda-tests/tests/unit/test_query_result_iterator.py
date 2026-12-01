@@ -142,6 +142,21 @@ class TestQueryResultIterator:
             list(iterator.batches(10))
         assert cursor.rows_fetched == 1
 
+    def test_reading_after_a_failed_read_raises_instead_of_ending_the_rows(self):
+        def rows_failing_after_the_first():
+            yield (1,)
+            raise RuntimeError("fetch failed")
+
+        iterator = QueryResultIterator(_FakeCursor([]), format_row=tuple, rows=rows_failing_after_the_first())
+        next(iterator)
+
+        with pytest.raises(RuntimeError, match="fetch failed"):
+            next(iterator)
+        with pytest.raises(ValueError, match="a read failed"):
+            next(iterator)
+        with pytest.raises(ValueError, match="a read failed"):
+            list(iterator.batches(10))
+
     def test_close_lets_go_of_rows_fetched_but_not_read(self):
         rows, refs = _rows_with_payloads(4)
         iterator = QueryResultIterator(_FakeCursor([]), format_row=tuple, rows=(row for row in rows))
