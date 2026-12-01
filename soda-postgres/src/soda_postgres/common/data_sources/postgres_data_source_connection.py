@@ -238,6 +238,10 @@ class PostgresDataSourceConnection(DataSourceConnection):
     def _fetch_rolling_back_on_error(self, cursor: psycopg.ServerCursor) -> Generator[tuple, None, None]:
         with self._rollback_on_error():
             yield from _fetch_in_byte_budgeted_batches(cursor)
+            # Closed now, not when the block ends. A caller may commit after the last row and then start another
+            # transaction. The cursor is gone by then, so closing it at the end of the block would fail and roll
+            # back that transaction.
+            cursor.close()
 
     @contextlib.contextmanager
     def _rollback_on_error(self) -> Iterator[None]:

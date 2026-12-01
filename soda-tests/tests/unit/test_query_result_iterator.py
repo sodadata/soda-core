@@ -157,6 +157,14 @@ class TestQueryResultIterator:
         with pytest.raises(ValueError, match="a read failed"):
             list(iterator.batches(10))
 
+    def test_columns_outlive_a_cursor_that_loses_its_description(self):
+        cursor = _FakeCursor([], description=(("id", 23),))
+        iterator = QueryResultIterator(cursor, format_row=tuple)
+
+        cursor.description = None
+
+        assert iterator.columns == {"id": 23}
+
     def test_close_lets_go_of_rows_fetched_but_not_read(self):
         rows, refs = _rows_with_payloads(4)
         iterator = QueryResultIterator(_FakeCursor([]), format_row=tuple, rows=(row for row in rows))
@@ -224,6 +232,14 @@ class TestPostgresStreaming:
             assert [row for batch in rows.batches(100) for row in batch] == [(i,) for i in range(1, 2500)]
 
         assert cursor.rows_fetched == 2500
+
+    def test_the_cursor_is_closed_once_the_last_row_is_read(self):
+        cursor = _FakeCursor([(1,), (2,)])
+        connection = _postgres(cursor)
+
+        with connection.execute_query_iterate("SELECT 1", streaming=True) as rows:
+            assert list(rows) == [(1,), (2,)]
+            assert cursor.closed
 
     @pytest.mark.parametrize("leave_by_error", [False, True], ids=["normal exit", "caller error"])
     def test_leaving_early_lets_go_of_fetched_rows_and_fetches_no_more(self, leave_by_error):

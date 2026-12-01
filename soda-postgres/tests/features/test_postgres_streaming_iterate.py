@@ -87,6 +87,20 @@ def test_a_commit_before_the_last_row_ends_the_read_with_an_error(data_source_te
     assert data_source_impl.execute_query("SELECT 1").rows == [(1,)]
 
 
+def test_a_commit_after_the_last_row_leaves_the_next_transaction_alone(data_source_test_helper: DataSourceTestHelper):
+    sql = _select_sql(data_source_test_helper)
+    data_source_impl = data_source_test_helper.data_source_impl
+
+    with data_source_impl.execute_query_iterate(sql, streaming=True) as result:
+        assert len(list(result)) == _N_ROWS
+        data_source_impl.connection.commit()
+        data_source_impl.execute_query("SELECT set_config('soda.streaming_test', 'kept', true)")
+
+    assert data_source_impl.execute_query("SELECT current_setting('soda.streaming_test', true)").rows == [("kept",)]
+    assert list(result.columns) == ["id", "payload"]
+    data_source_impl.connection.rollback()
+
+
 def test_autocommit_is_refused(data_source_test_helper: DataSourceTestHelper):
     sql = _select_sql(data_source_test_helper)
     data_source_impl = data_source_test_helper.data_source_impl

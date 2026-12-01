@@ -72,6 +72,9 @@ class QueryResultIterator:
         rows: Optional[Generator[Sequence[Any], None, None]] = None,
     ):
         self._cursor = cursor
+        # Kept now, because a connection may close the cursor once the last row is read, and a closed cursor can lose
+        # its description.
+        self._description = cursor.description
         self._format_row = format_row
         self._rows: Optional[Generator[Sequence[Any], None, None]] = (
             _fetch_one_at_a_time(cursor) if rows is None else rows
@@ -129,7 +132,7 @@ class QueryResultIterator:
     @property
     def columns(self) -> dict[str, Any]:
         """Returns the columns metadata as a dictionary mapping column names to type codes."""
-        return {column[0]: column[1] for column in self._cursor.description}
+        return {column[0]: column[1] for column in self._description}
 
 
 def _fetch_one_at_a_time(cursor: Cursor) -> Generator[Sequence[Any], None, None]:
