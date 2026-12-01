@@ -436,7 +436,10 @@ class DataSourceConnection(ABC):
         snowflake return ``True``. Used by
         ``execute_query_one_by_one_prefer_streaming`` to decide whether the
         streaming impl is worth dispatching to, and by callers of
-        ``execute_query_iterate(streaming=True)`` to know it will not raise."""
+        ``execute_query_iterate(streaming=True)`` to know whether this kind of
+        connection can stream at all. ``True`` does not promise that a given
+        call streams: a connection can still refuse because of its state, as
+        postgres does in autocommit mode."""
         return False
 
     def execute_query_one_by_one_prefer_streaming(
