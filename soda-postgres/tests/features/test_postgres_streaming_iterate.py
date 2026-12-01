@@ -61,6 +61,16 @@ def test_returns_every_row_in_order_in_batches(data_source_test_helper: DataSour
     assert rows[0][1] == "thin_0"
 
 
+def test_the_row_count_is_unknown(data_source_test_helper: DataSourceTestHelper):
+    sql = _select_sql(data_source_test_helper)
+    data_source_impl = data_source_test_helper.data_source_impl
+
+    with data_source_impl.execute_query_iterate(sql, streaming=True) as result:
+        assert result.row_count == -1
+        list(result)
+        assert result.row_count == -1
+
+
 def test_leaving_the_block_early_ends_the_read(data_source_test_helper: DataSourceTestHelper):
     sql = _select_sql(data_source_test_helper)
     data_source_impl = data_source_test_helper.data_source_impl

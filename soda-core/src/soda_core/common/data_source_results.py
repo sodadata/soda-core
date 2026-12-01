@@ -62,7 +62,7 @@ class QueryResultIterator:
 
     By default the rows come from the cursor's ``fetchone``. A connection that fetches another way passes its own
     ``rows``, such as a server-side cursor or one result batch at a time. The cursor still gives the column metadata
-    and the row count either way.
+    and the row count either way, though a streaming read may not know the row count (see ``row_count``).
     """
 
     def __init__(
@@ -125,7 +125,8 @@ class QueryResultIterator:
         """Returns the total number of rows in the result set.
 
         Note this field is not reliable on all datasources. DuckDB for example returns -1, and Oracle returns the number
-        of rows fetched so far.
+        of rows fetched so far. A streaming read through a server-side cursor, as on Postgres, returns -1 too: the
+        database does not know the count before the last row is read.
         """
         return self._cursor.rowcount
 
