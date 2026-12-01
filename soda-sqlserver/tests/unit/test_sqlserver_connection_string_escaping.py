@@ -3,6 +3,7 @@ from __future__ import annotations
 import pytest
 from pydantic import SecretStr
 from soda_sqlserver.common.data_sources.sqlserver_data_source_connection import (
+    SqlServerActiveDirectoryInteractiveAuthentication,
     SqlServerActiveDirectoryPasswordAuthentication,
     SqlServerActiveDirectoryServicePrincipalAuthentication,
     SqlServerDataSourceConnection,
@@ -26,6 +27,12 @@ def test_closing_braces_in_user_and_password_are_doubled(config) -> None:
 
     assert "UID={us}}er}" in connection_string
     assert "PWD={pa}}ss;word}}}" in connection_string
+
+
+def test_closing_braces_in_interactive_user_are_doubled() -> None:
+    config = SqlServerActiveDirectoryInteractiveAuthentication(**COMMON, user="us}er")
+
+    assert "UID={us}}er}" in SqlServerDataSourceConnection.build_connection_string(config)
 
 
 def test_closing_braces_in_service_principal_credentials_are_doubled() -> None:
