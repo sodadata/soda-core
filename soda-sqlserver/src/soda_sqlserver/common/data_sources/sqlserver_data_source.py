@@ -156,6 +156,10 @@ class SqlServerSqlDialect(SqlDialect, sqlglot_dialect="tsql"):
         # information_schema constraint views, with the standard PRIMARY KEY (...) DDL.
         return True
 
+    def default_casify(self, identifier: str) -> str:
+        # A case-sensitive database collation resolves the INFORMATION_SCHEMA names only in uppercase.
+        return identifier.upper()
+
     def get_large_numeric_cast_type_name(self) -> Optional[str]:
         """CAST aggregate args to float: T-SQL's AVG over an integer column returns an
         integer, dropping the fraction."""

@@ -33,7 +33,7 @@ def test_pagination_resolves_a_tables_columns_once(under_test: ImplUnderTest):
     under_test.impl._get_column_names_for_pagination(["db", "schema"], "other_table")
     assert first == second == ["id", "name"]
     assert len(under_test.executed_queries) == 2
-    assert "[information_schema].[columns]" in under_test.executed_queries[0]
+    assert "[INFORMATION_SCHEMA].[COLUMNS]" in under_test.executed_queries[0]
 
 
 def test_clear_column_names_cache_makes_the_next_lookup_query_again(under_test: ImplUnderTest):
