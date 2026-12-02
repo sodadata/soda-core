@@ -314,7 +314,7 @@ class SqlServerDataSourceConnection(DataSourceConnection):
         conn_params = []
 
         conn_params.append(f"DRIVER={{{config.driver}}}")
-        conn_params.append(f"DATABASE={config.database}")
+        conn_params.append(f"DATABASE={odbc_braced(config.database)}")
 
         if "\\" in config.host:
             # If there is a backslash in the host name, the host is a

@@ -35,6 +35,13 @@ def test_closing_braces_in_interactive_user_are_doubled() -> None:
     assert "UID={us}}er}" in SqlServerDataSourceConnection.build_connection_string(config)
 
 
+def test_database_name_is_braced() -> None:
+    # Unbraced, a ';' in the name would end the value and the rest would be read as more keywords.
+    config = SqlServerPasswordAuth(**{**COMMON, "database": "se;mi}db"}, user="user", password=SecretStr("pwd"))
+
+    assert "DATABASE={se;mi}}db}" in SqlServerDataSourceConnection.build_connection_string(config)
+
+
 def test_closing_braces_in_service_principal_credentials_are_doubled() -> None:
     config = SqlServerActiveDirectoryServicePrincipalAuthentication(
         **COMMON,
