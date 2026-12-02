@@ -1,5 +1,6 @@
 from unittest.mock import MagicMock, patch
 
+from soda_core.common.exceptions import SodaCloudException
 from soda_core.common.soda_cloud import SodaCloud
 from soda_core.common.soda_cloud_dto import SodaCoreInsertScanResultsDTO
 
@@ -48,6 +49,6 @@ def test_insert_scan_results_returns_false_when_rejected(mock_execute_command):
 
 @patch.object(SodaCloud, "_execute_command")
 def test_insert_scan_results_returns_false_without_response(mock_execute_command):
-    mock_execute_command.return_value = None
+    mock_execute_command.side_effect = SodaCloudException("The request to Soda Cloud at cloud.soda.io did not complete")
 
     assert _soda_cloud().insert_scan_results(_payload()) is False

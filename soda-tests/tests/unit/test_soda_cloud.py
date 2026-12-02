@@ -1355,8 +1355,11 @@ def test_execute_dataset_query_non_200_raises_soda_cloud_exception():
         soda_cloud.execute_dataset_query("sodaCoreGetSomething", "postgres_ds/public/orders", "get_something")
 
 
-def test_execute_dataset_query_none_response_raises_soda_cloud_exception():
+def test_execute_dataset_query_that_did_not_complete_raises_soda_cloud_exception():
     soda_cloud = _soda_cloud_with_query_response(None)
+    soda_cloud._execute_query.side_effect = SodaCloudException(
+        "The request to Soda Cloud at cloud.soda.io did not complete"
+    )
     with pytest.raises(SodaCloudException):
         soda_cloud.execute_dataset_query("sodaCoreGetSomething", "postgres_ds/public/orders", "get_something")
 

@@ -479,7 +479,7 @@ class SodaCloud:
         if exc:
             cloud_log_dicts = _append_exception_to_cloud_log_dicts(cloud_log_dicts, exc)
 
-        response: Optional[Response] = self._execute_command(
+        response: Optional[Response] = self._execute_command_or_none(
             command_json_dict={"type": "sodaCoreMarkScanFailed", "scanId": scan_id, "logs": cloud_log_dicts},
             request_log_name="mark_scan_as_failed",
         )
@@ -494,7 +494,7 @@ class SodaCloud:
         ``send_check_collection_results``, which also post-processes the
         response (scan id, dataset ids).
         """
-        response: Optional[Response] = self._execute_command(
+        response: Optional[Response] = self._execute_command_or_none(
             command_json_dict=payload,
             request_log_name="insert_scan_results",
         )
@@ -526,7 +526,7 @@ class SodaCloud:
                 data_timestamp if data_timestamp is not None else datetime.now(timezone.utc)
             ),
         }
-        response: Optional[Response] = self._execute_command(
+        response: Optional[Response] = self._execute_command_or_none(
             command_json_dict=command,
             request_log_name="scan_start",
         )
@@ -547,7 +547,7 @@ class SodaCloud:
         type and scanReference are stamped on a copy. Returns True when Soda Cloud accepted it.
         """
         command: dict = {**payload, "type": "sodaCoreInsertScanDataBatch", "scanReference": scan_reference}
-        response: Optional[Response] = self._execute_command(
+        response: Optional[Response] = self._execute_command_or_none(
             command_json_dict=command,
             request_log_name="insert_scan_data_batch",
         )
@@ -556,7 +556,7 @@ class SodaCloud:
     def scan_end_async(self, scan_reference: str) -> bool:
         """Send ``sodaCoreScanEndAsync``, closing the async ingestion opened by ``scan_start``.
         Returns True when Soda Cloud accepted it."""
-        response: Optional[Response] = self._execute_command(
+        response: Optional[Response] = self._execute_command_or_none(
             command_json_dict={"type": "sodaCoreScanEndAsync", "scanReference": scan_reference},
             request_log_name="scan_end_async",
         )
@@ -603,7 +603,7 @@ class SodaCloud:
             session_log_records=session_log_records,
         )
         payload["type"] = "sodaCoreInsertScanResults"
-        response: Response = self._execute_command(
+        response: Optional[Response] = self._execute_command_or_none(
             command_json_dict=payload, request_log_name="send_check_collection_results"
         )
         if response is not None and response.status_code == 200:
@@ -644,8 +644,8 @@ class SodaCloud:
             "type": "sodaCoreGenerateContractSkeleton",
             "datasetIdentifier": dataset_identifier.to_string(),
         }
-        response: Response = self._require_response(
-            self._execute_command(command_json_dict=command_json_dict, request_log_name="generate_contract_skeleton")
+        response: Response = self._execute_command(
+            command_json_dict=command_json_dict, request_log_name="generate_contract_skeleton"
         )
         response_json = response.json()
 
@@ -665,8 +665,8 @@ class SodaCloud:
                     "metadata": {"source": {"filePath": soda_cloud_file_path, "type": "cloud"}},
                 },
             }
-            response: Response = self._require_response(
-                self._execute_command(command_json_dict=command_json_dict, request_log_name="create_draft_contract")
+            response: Response = self._execute_command(
+                command_json_dict=command_json_dict, request_log_name="create_draft_contract"
             )
 
             logger.debug(f"Response from Soda Cloud: {response.json()}")
@@ -684,10 +684,8 @@ class SodaCloud:
                 "type": "sodaCoreUploadContractFile",
                 "contents": contract_yaml,
             }
-            response: Response = self._require_response(
-                self._execute_command(
-                    command_json_dict=upload_contract_command, request_log_name="upload_contract_file"
-                )
+            response: Response = self._execute_command(
+                command_json_dict=upload_contract_command, request_log_name="upload_contract_file"
             )
             response_json = response.json()
             if isinstance(response_json, dict) and "fileId" in response_json:
@@ -707,7 +705,7 @@ class SodaCloud:
         Returns an error message or None if the connection test is successful
         """
         query: dict = {"type": "whoAmI"}
-        self._execute_query(query_json_dict=query, request_log_name="who_am_i")
+        self._execute_query_or_none(query_json_dict=query, request_log_name="who_am_i")
 
     def publish_contract(self, contract_yaml: Optional[ContractYaml]) -> ContractPublicationResult:
         if not contract_yaml:
@@ -749,8 +747,8 @@ class SodaCloud:
                 },
             },
         }
-        response: Response = self._require_response(
-            self._execute_command(command_json_dict=publish_contract_command, request_log_name="publish_contract")
+        response: Response = self._execute_command(
+            command_json_dict=publish_contract_command, request_log_name="publish_contract"
         )
         response_json = response.json()
 
@@ -814,7 +812,7 @@ class SodaCloud:
                 "name": dataset_name,
             },
         }
-        response: Response = self._execute_query(
+        response: Optional[Response] = self._execute_query_or_none(
             query_json_dict=dataset_responsibilities_query, request_log_name="can_manage_contracts"
         )
         if response is None or response.status_code != 200:
@@ -958,7 +956,7 @@ class SodaCloud:
         execution_options: Optional[dict] = _build_runner_execution_options(check_paths, check_selectors)
         if execution_options:
             verify_contract_command["executionOptions"] = execution_options
-        response: Optional[Response] = self._execute_command(
+        response: Optional[Response] = self._execute_command_or_none(
             command_json_dict=verify_contract_command, request_log_name="verify_contract"
         )
         if response is None or response.status_code != 200:
@@ -1090,7 +1088,7 @@ class SodaCloud:
         return response_dict.get("contents")
 
     def fetch_checks_for_dataset_id(self, dataset_id: str) -> list[dict]:
-        response = self._execute_query(
+        response = self._execute_query_or_none(
             query_json_dict={
                 "type": "sodaCoreV3MigrationCheckInformation",
                 "datasetId": dataset_id,
@@ -1165,8 +1163,8 @@ class SodaCloud:
             )
         request_dto: RequestDatasetsConfigurationDTO = RequestDatasetsConfigurationDTO(datasets=datasets_request_list)
 
-        response = self._require_response(
-            self._execute_query(request_dto.model_dump(by_alias=True), request_log_name="get_datasets_configurations")
+        response = self._execute_query(
+            request_dto.model_dump(by_alias=True), request_log_name="get_datasets_configurations"
         )
         response_dict = response.json()
 
@@ -1274,7 +1272,7 @@ class SodaCloud:
         all_results: list[dict] = []
         for batch_start in range(0, len(identities), HISTORIC_IDENTITIES_MAX_BATCH_SIZE):
             batch: list[str] = identities[batch_start : batch_start + HISTORIC_IDENTITIES_MAX_BATCH_SIZE]
-            response: Optional[Response] = self._execute_query(
+            response: Response = self._execute_query(
                 {
                     "type": query_type,
                     identities_key: batch,
@@ -1282,8 +1280,6 @@ class SodaCloud:
                 },
                 request_log_name=request_log_name,
             )
-            if response is None:
-                raise SodaCloudException(f"No response from Soda Cloud for '{query_type}'")
             body: dict = self._parse_json_body(response)
             if response.status_code != 200:
                 detail = body.get("message") or body.get("code") or response.text or response.status_code
@@ -1338,7 +1334,7 @@ class SodaCloud:
             )
 
         request = {"type": "sodaCoreContracts", "filter": {"type": "and", "andExpressions": and_expressions}}
-        response = self._require_response(self._execute_query(request, request_log_name="fetch_contract"))
+        response = self._execute_query(request, request_log_name="fetch_contract")
         response_dict = response.json()
 
         if response.status_code != 200 or response_dict.get("results", None) is None:
@@ -1409,7 +1405,7 @@ class SodaCloud:
             "datasetIdentifier": dataset_identifier.to_string(),
             "lastUpdatedAfter": created_after,
         }
-        response = self._execute_query(request, request_log_name="get_contract_skeleton_generation_state")
+        response = self._execute_query_or_none(request, request_log_name="get_contract_skeleton_generation_state")
 
         if response is None:
             logger.error("Failed to poll contract skeleton generation state.")
@@ -1517,11 +1513,11 @@ class SodaCloud:
             request_log_name="get_scan_logs",
         )
 
-    def _execute_query(self, query_json_dict: dict, request_log_name: str) -> Optional[Response]:
+    def _execute_query(self, query_json_dict: dict, request_log_name: str) -> Response:
         """Issue a CQRS query to Soda Cloud.
 
-        Returns the ``Response``, or ``None`` if the request could not be completed
-        (e.g. ``_execute_cqrs_request`` hit an unexpected error). Callers must handle ``None``.
+        Returns the ``Response``. Raises ``SodaCloudException`` when the request did not complete, after
+        logging the cause at ERROR.
         """
         # Copy so the auth token injected downstream doesn't mutate the caller's dict.
         return self._execute_cqrs_request(
@@ -1561,14 +1557,23 @@ class SodaCloud:
             self._execute_query(copy.deepcopy(query_json_dict), request_log_name), response_model
         )
 
-    def _require_response(self, response: Optional[Response]) -> Response:
-        # _execute_cqrs_request returns None after logging a request that raised.
-        if response is None:
-            raise SodaCloudException(f"The request to Soda Cloud at {self.host} did not complete")
-        return response
+    def _execute_query_or_none(self, query_json_dict: dict, request_log_name: str) -> Optional[Response]:
+        """:meth:`_execute_query` for a caller that reports a request that did not complete itself, such as a
+        poll that tries again. Returns None for it; the cause is already logged."""
+        try:
+            return self._execute_query(query_json_dict=query_json_dict, request_log_name=request_log_name)
+        except SodaCloudException:
+            return None
 
-    def _read_request_answer(self, response: Optional[Response], response_model: type[ResponseModel]) -> ResponseModel:
-        response = self._require_response(response)
+    def _execute_command_or_none(self, command_json_dict: dict, request_log_name: str) -> Optional[Response]:
+        """:meth:`_execute_command` for a caller that reports a command that did not complete itself, such as
+        the ``bool`` results upload methods. Returns None for it; the cause is already logged."""
+        try:
+            return self._execute_command(command_json_dict=command_json_dict, request_log_name=request_log_name)
+        except SodaCloudException:
+            return None
+
+    def _read_request_answer(self, response: Response, response_model: type[ResponseModel]) -> ResponseModel:
         try:
             body = response.json()
         except ValueError:
@@ -1622,22 +1627,23 @@ class SodaCloud:
         leaves the dataset out for a caller that names it itself.
         """
         parsed = DatasetIdentifier.parse(dataset_identifier)
-        response = self._execute_query(
-            {
-                "type": query_type,
-                "dataset": {
-                    "datasource": parsed.data_source_name,
-                    "prefixes": parsed.prefixes,
-                    "name": parsed.dataset_name,
+        try:
+            response = self._execute_query(
+                {
+                    "type": query_type,
+                    "dataset": {
+                        "datasource": parsed.data_source_name,
+                        "prefixes": parsed.prefixes,
+                        "name": parsed.dataset_name,
+                    },
                 },
-            },
-            request_log_name=request_log_name,
-        )
-        if response is None:
+                request_log_name=request_log_name,
+            )
+        except SodaCloudException as e:
             raise DatasetQueryException(
                 f"No response from Soda Cloud for '{query_type}' on dataset '{dataset_identifier}'",
                 reason="no response from Soda Cloud",
-            )
+            ) from e
 
         body = self._parse_json_body(response)
 
@@ -1678,7 +1684,8 @@ class SodaCloud:
             return {}
         return body if isinstance(body, dict) else {}
 
-    def _execute_command(self, command_json_dict: dict, request_log_name: str) -> Optional[Response]:
+    def _execute_command(self, command_json_dict: dict, request_log_name: str) -> Response:
+        """Issue a CQRS command to Soda Cloud. Raises as :meth:`_execute_query` does."""
         # Copy so the auth token injected downstream doesn't mutate the caller's dict, as _execute_query does.
         return self._execute_cqrs_request(
             request_type="command",
@@ -1694,7 +1701,7 @@ class SodaCloud:
         request_body: dict,
         is_retry: bool,
         deferral_deadline: Optional[float] = None,
-    ) -> Optional[Response]:
+    ) -> Response:
         try:
             request_body["token"] = self._get_token()
             log_body_text: str = json.dumps(to_jsonnable(request_body), indent=2)
@@ -1749,11 +1756,15 @@ class SodaCloud:
             return response
         except SodaCloudAuthenticationFailedException:
             raise
+        except SodaCloudException:
+            # The retry after a re-login above already logged it.
+            raise
         except Exception as e:
             logger.error(
                 msg=f"Error while executing Soda Cloud {request_type} {request_log_name}",
                 exc_info=True,
             )
+            raise SodaCloudException(f"The request to Soda Cloud at {self.host} did not complete") from e
 
     def _clean_request_from_private_info(self, json_str: str) -> str:
         regex = re.compile(r'"token":\s*"[^"]+"')
@@ -1868,7 +1879,7 @@ class SodaCloud:
             "v3DatasetIds": v3_dataset_ids,
             "v4DatasourceName": v4_datasource_name,
         }
-        response = self._require_response(self._execute_command(request, request_log_name="create_migration"))
+        response = self._execute_command(request, request_log_name="create_migration")
         response_dict = response.json()
 
         if not response.ok or response_dict.get("v3MigrationId", None) is None:
@@ -1887,7 +1898,7 @@ class SodaCloud:
             "v3MigrationId": migration_id,
             "generatedContracts": [c.model_dump(by_alias=True) for c in contracts],
         }
-        response = self._require_response(self._execute_command(request, request_log_name="upload_migration_contracts"))
+        response = self._execute_command(request, request_log_name="upload_migration_contracts")
         response.json()  # verify response is in JSON format
 
         if not response.ok:
@@ -1939,8 +1950,8 @@ class SodaCloud:
                 logger.info(f"Polling for status in {time_to_wait_in_seconds} seconds.")
                 sleep(time_to_wait_in_seconds)
 
-    def _get_migration_status(self, migration_id: str) -> Response:
-        return self._execute_query(
+    def _get_migration_status(self, migration_id: str) -> Optional[Response]:
+        return self._execute_query_or_none(
             request_log_name="migration_poll_status",
             query_json_dict={
                 "type": "sodaCoreV3Migration",
@@ -1959,7 +1970,7 @@ class SodaCloud:
                 "right": {"type": "string", "value": migration_id},
             },
         }
-        response = self._require_response(self._execute_query(request, request_log_name="get_migration_datasets"))
+        response = self._execute_query(request, request_log_name="get_migration_datasets")
         response_dict = response.json()
 
         if not response.ok or response_dict.get("results", None) is None:
@@ -1979,7 +1990,7 @@ class SodaCloud:
                 "message": error,
             },
         }
-        response = self._require_response(self._execute_command(request, request_log_name="fail_contract_generation"))
+        response = self._execute_command(request, request_log_name="fail_contract_generation")
         response_dict = response.json()
 
         if not response.ok:
@@ -2007,7 +2018,7 @@ class SodaCloud:
             request["error"] = error
         if records_written is not None:
             request["recordsWritten"] = records_written
-        response = self._require_response(self._execute_command(request, request_log_name="post_processing_update"))
+        response = self._execute_command(request, request_log_name="post_processing_update")
         response.json()  # verify response is in JSON format
 
         if response.status_code != 200:
