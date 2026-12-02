@@ -3,10 +3,7 @@ from datetime import datetime, timezone
 from unittest.mock import MagicMock, patch
 
 import pytest
-from soda_core.common.exceptions import (
-    ScanDeletedOnSodaCloudException,
-    SodaCloudException,
-)
+from soda_core.common.exceptions import ScanDeletedOnSodaCloudException, SodaCloudException
 from soda_core.common.soda_cloud import SodaCloud
 
 # SodaCloud.scan_start / insert_scan_data_batch / scan_end_async: the async
