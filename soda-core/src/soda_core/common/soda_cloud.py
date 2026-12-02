@@ -8,6 +8,8 @@ import math
 import os
 import random
 import re
+import ssl
+import traceback
 from dataclasses import dataclass
 from datetime import date, datetime, time, timedelta, timezone
 from decimal import Decimal
@@ -293,15 +295,81 @@ def is_idempotent_command(command: dict) -> bool:
 
 def failed_before_sending(error: Exception) -> bool:
     """True when the request never left this machine: the connection could not be opened (refused,
-    DNS failure, connect timeout). A TLS error or a dropped connection gives no such guarantee, because
-    it can also happen after the body was sent."""
+    DNS failure, connect timeout), or the TLS handshake was cut off, got no answer in time or was
+    reset. A rejected certificate is left out, because sending again cannot help. Any other TLS
+    error, timeout or dropped connection gives no such guarantee, because it can also happen after
+    the body was sent."""
     if isinstance(error, requests.exceptions.ConnectTimeout):
         return True
-    if isinstance(error, requests.exceptions.ConnectionError) and not isinstance(error, requests.exceptions.SSLError):
+    if isinstance(error, requests.exceptions.SSLError):
+        return failed_during_tls_handshake(error)
+    if isinstance(error, requests.exceptions.ReadTimeout):
+        return timed_out_while_opening_tls_connection(error)
+    if isinstance(error, requests.exceptions.ConnectionError):
         reason = getattr(error.args[0], "reason", None) if error.args else None
         # NewConnectionError and NameResolutionError are both ConnectTimeoutError subclasses.
-        return isinstance(reason, urllib3.exceptions.ConnectTimeoutError)
+        if isinstance(reason, urllib3.exceptions.ConnectTimeoutError):
+            return True
+        return was_reset_while_opening_tls_connection(error)
     return False
+
+
+def failed_during_tls_handshake(error: requests.exceptions.SSLError) -> bool:
+    """True when the TLS handshake itself failed. urllib3 finishes the handshake before it writes the
+    request, so Soda Cloud received nothing. requests raises the same SSLError when the connection
+    breaks after the request was sent. The only difference is where the ssl error inside it was
+    raised: after a failed handshake its traceback passes through ssl's do_handshake. An error that
+    does not have exactly this shape gives False. So does a rejected certificate: it also fails in the
+    handshake, but sending again cannot help."""
+    max_retry_error = error.args[0] if error.args else None
+    urllib3_ssl_error = getattr(max_retry_error, "reason", None)
+    if not isinstance(urllib3_ssl_error, urllib3.exceptions.SSLError) or not urllib3_ssl_error.args:
+        return False
+    ssl_error = urllib3_ssl_error.args[0]
+    if not isinstance(ssl_error, ssl.SSLError):
+        return False
+    if isinstance(ssl_error, ssl.SSLCertVerificationError):
+        # The certificate will be rejected again on the next try.
+        return False
+    return traceback_passes_through(ssl_error, "do_handshake")
+
+
+def timed_out_while_opening_tls_connection(error: requests.exceptions.ReadTimeout) -> bool:
+    """True when the TLS handshake got no answer in time. urllib3 reports that as a read timeout, the
+    same error as for a request that was sent and never answered. The only difference is where the
+    socket timeout under it was raised: see raised_while_opening_tls_connection. An error that does
+    not have exactly this shape gives False."""
+    urllib3_read_timeout = error.args[0] if error.args else None
+    if not isinstance(urllib3_read_timeout, urllib3.exceptions.ReadTimeoutError):
+        return False
+    # urllib3 2 names the socket timeout as the cause. urllib3 1.26 does not, but it raises its read
+    # timeout while it handles the socket timeout, so Python keeps it as the context.
+    socket_timeout = urllib3_read_timeout.__cause__ or urllib3_read_timeout.__context__
+    return isinstance(socket_timeout, OSError) and raised_while_opening_tls_connection(socket_timeout)
+
+
+def was_reset_while_opening_tls_connection(error: requests.exceptions.ConnectionError) -> bool:
+    """True when the other side reset or dropped the connection during the TLS handshake. requests
+    raises the same ConnectionError when that happens after the request was sent. The only
+    difference is where the OSError inside it was raised: see raised_while_opening_tls_connection.
+    An error that does not have exactly this shape gives False."""
+    protocol_error = error.args[0] if error.args else None
+    if not isinstance(protocol_error, urllib3.exceptions.ProtocolError) or len(protocol_error.args) < 2:
+        return False
+    os_error = protocol_error.args[1]
+    return isinstance(os_error, OSError) and raised_while_opening_tls_connection(os_error)
+
+
+def raised_while_opening_tls_connection(os_error: OSError) -> bool:
+    """True when the traceback of the error passes through ssl's wrap_socket. urllib3 calls
+    wrap_socket only while it opens the connection, and it writes the request after that, so Soda
+    Cloud received nothing. Do not narrow this to do_handshake: a reset that arrives before the
+    client hello is raised by an earlier step inside wrap_socket."""
+    return traceback_passes_through(os_error, "wrap_socket")
+
+
+def traceback_passes_through(error: BaseException, function_name: str) -> bool:
+    return any(frame.f_code.co_name == function_name for frame, _ in traceback.walk_tb(error.__traceback__))
 
 
 def retry_after_seconds(response: Response) -> float:
