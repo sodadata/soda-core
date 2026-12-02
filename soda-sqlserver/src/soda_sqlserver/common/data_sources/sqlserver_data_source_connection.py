@@ -166,6 +166,12 @@ def pack_access_token(token: str) -> bytes:
     return struct.pack(f"<I{len(encoded)}s", len(encoded), encoded)
 
 
+def odbc_braced(value: str) -> str:
+    """Wraps a connection string value in braces. ODBC ends a braced value at the first lone '}',
+    so a literal '}' is written as '}}'."""
+    return "{" + value.replace("}", "}}") + "}"
+
+
 @dataclass(frozen=True)
 class WorkloadIdentity:
     tenant_id: str
@@ -308,7 +314,7 @@ class SqlServerDataSourceConnection(DataSourceConnection):
         conn_params = []
 
         conn_params.append(f"DRIVER={{{config.driver}}}")
-        conn_params.append(f"DATABASE={config.database}")
+        conn_params.append(f"DATABASE={odbc_braced(config.database)}")
 
         if "\\" in config.host:
             # If there is a backslash in the host name, the host is a
@@ -333,19 +339,19 @@ class SqlServerDataSourceConnection(DataSourceConnection):
             conn_params.append("SQL_ATTR_TRACE=SQL_OPT_TRACE_ON")
 
         if config.authentication.lower() == "sql":
-            conn_params.append(f"UID={{{config.user}}}")
-            conn_params.append(f"PWD={{{config.password.get_secret_value()}}}")
+            conn_params.append(f"UID={odbc_braced(config.user)}")
+            conn_params.append(f"PWD={odbc_braced(config.password.get_secret_value())}")
         elif config.authentication.lower() == "activedirectoryinteractive":
             conn_params.append("Authentication=ActiveDirectoryInteractive")
-            conn_params.append(f"UID={{{config.user}}}")
+            conn_params.append(f"UID={odbc_braced(config.user)}")
         elif config.authentication.lower() == "activedirectorypassword":
             conn_params.append("Authentication=ActiveDirectoryPassword")
-            conn_params.append(f"UID={{{config.user}}}")
-            conn_params.append(f"PWD={{{config.password.get_secret_value()}}}")
+            conn_params.append(f"UID={odbc_braced(config.user)}")
+            conn_params.append(f"PWD={odbc_braced(config.password.get_secret_value())}")
         elif config.authentication.lower() == "activedirectoryserviceprincipal":
             conn_params.append("Authentication=ActiveDirectoryServicePrincipal")
-            conn_params.append(f"UID={{{config.client_id}}}")
-            conn_params.append(f"PWD={{{config.client_secret.get_secret_value()}}}")
+            conn_params.append(f"UID={odbc_braced(config.client_id)}")
+            conn_params.append(f"PWD={odbc_braced(config.client_secret.get_secret_value())}")
         elif config.authentication.lower() == "workloadidentity":
             # The access token goes in as a pre-connect attribute, see _get_pyodbc_attrs.
             pass

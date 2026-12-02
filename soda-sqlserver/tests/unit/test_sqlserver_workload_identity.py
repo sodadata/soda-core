@@ -76,7 +76,7 @@ def test_connection_string_has_no_credentials() -> None:
 
     assert connection_string.split(";")[:3] == [
         "DRIVER={ODBC Driver 18 for SQL Server}",
-        "DATABASE=sales",
+        "DATABASE={sales}",
         "SERVER=myserver.database.windows.net,1433",
     ]
     assert "UID=" not in connection_string
