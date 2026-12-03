@@ -2376,17 +2376,22 @@ name = "soda-postgres"
 version = "4.33.1rc0"
 source = { editable = "soda-postgres" }
 dependencies = [
-    { name = "azure-identity" },
     { name = "psycopg", extra = ["binary"] },
     { name = "soda-core" },
 ]
 
+[package.optional-dependencies]
+azure = [
+    { name = "azure-identity" },
+]
+
 [package.metadata]
 requires-dist = [
-    { name = "azure-identity", specifier = ">=1.17.1,<2" },
+    { name = "azure-identity", marker = "extra == 'azure'", specifier = ">=1.17.1,<2" },
     { name = "psycopg", extras = ["binary"], specifier = ">=3.2" },
     { name = "soda-core", editable = "soda-core" },
 ]
+provides-extras = ["azure"]
 
 [[package]]
 name = "soda-redshift"

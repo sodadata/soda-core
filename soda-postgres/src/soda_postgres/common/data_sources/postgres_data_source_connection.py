@@ -55,6 +55,8 @@ def _estimate_row_bytes(row: tuple) -> int:
 class PostgresConnectionProperties(DataSourceConnectionProperties, ABC):
     field_mapping: ClassVar[Dict[str, str]] = {
         "database": "dbname",
+        # libpq calls it connect_timeout and refuses any other spelling.
+        "connection_timeout": "connect_timeout",
     }
 
 
@@ -94,7 +96,9 @@ class PostgresWorkloadIdentityAuthentication(PostgresConnectionPropertiesBase):
     the login. No credential is stored."""
 
     # Rejects leftover credential keys (password, password_file, client_secret, ...) instead of keeping them as
-    # extras that would be passed to libpq.
+    # extras that would be passed to libpq. This also rejects the libpq pass-through keys that the password
+    # variants accept as extras (connect_timeout, options, application_name, ...): only declared properties are
+    # supported here, so the connect timeout is set with connection_timeout.
     model_config = ConfigDict(extra="forbid")
 
     # Required (no default) so that YAML without an authentication key never resolves to this variant.

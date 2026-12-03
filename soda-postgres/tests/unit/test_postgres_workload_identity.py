@@ -4,12 +4,14 @@ No live database and no Entra: WorkloadIdentityCredential and psycopg.connect ar
 """
 
 import logging
+import sys
 from types import SimpleNamespace
 from unittest.mock import MagicMock, patch
 
 import psycopg
 import pytest
 from azure.core.exceptions import ClientAuthenticationError, ServiceRequestError
+from psycopg.conninfo import make_conninfo
 from pydantic import ValidationError
 from soda_core.common.data_source_impl import DataSourceImpl
 from soda_core.common.exceptions import DataSourceConnectionException
@@ -267,6 +269,74 @@ def test_psycopg_never_gets_an_sslmode_weaker_than_require(pod_env, credential_c
     create_connection(infer(wif_connection(**extra)))
     assert psycopg_connect.call_args.kwargs["sslmode"] in ("require", "verify-ca", "verify-full")
     assert psycopg_connect.call_args.kwargs["sslmode"] == (sslmode or "require")
+
+
+def test_connection_timeout_reaches_psycopg_as_connect_timeout(pod_env, credential_cls, psycopg_connect):
+    create_connection(infer(wif_connection(connection_timeout=10)))
+    kwargs = psycopg_connect.call_args.kwargs
+    assert kwargs["connect_timeout"] == 10
+    assert "connection_timeout" not in kwargs
+
+
+@pytest.mark.parametrize("sslmode", ["require", "verify-full"])
+def test_generated_kwargs_are_accepted_by_the_libpq_conninfo_parser(pod_env, credential_cls, psycopg_connect, sslmode):
+    # psycopg.connect is mocked, so the real parser is the only check that every key is one libpq knows.
+    create_connection(
+        infer(
+            wif_connection(
+                connection_timeout=10, port=6432, sslmode=sslmode, sslrootcert="/certs/root.crt", client_id="mi-client"
+            )
+        )
+    )
+    conninfo = make_conninfo(**psycopg_connect.call_args.kwargs)
+    assert "connect_timeout=10" in conninfo
+    assert "dbname=analytics" in conninfo
+
+
+def test_password_connection_timeout_is_accepted_by_the_libpq_conninfo_parser(psycopg_connect):
+    create_connection(infer(password_connection(connection_timeout=10)))
+    assert "connect_timeout=10" in make_conninfo(**psycopg_connect.call_args.kwargs)
+
+
+def test_password_connect_timeout_extra_still_passes_through(psycopg_connect):
+    create_connection(infer(password_connection(connect_timeout=7)))
+    assert psycopg_connect.call_args.kwargs["connect_timeout"] == 7
+
+
+@pytest.mark.parametrize(
+    "passthrough",
+    [{"connect_timeout": 10}, {"options": "-c search_path=soda"}, {"application_name": "soda"}],
+)
+def test_libpq_passthrough_keys_are_rejected_with_workload_identity(passthrough):
+    # Deliberate: extra="forbid" keeps leftover credentials out, at the cost of the undeclared libpq keys that
+    # password connections accept as extras. The timeout is set with connection_timeout.
+    with pytest.raises(ValidationError, match="Extra inputs are not permitted"):
+        infer(wif_connection(**passthrough))
+
+
+def test_credential_is_closed_after_the_token_is_acquired(pod_env, credential_cls, psycopg_connect):
+    create_connection(infer(wif_connection()))
+    credential_cls.return_value.close.assert_called_once_with()
+    assert psycopg_connect.call_args.kwargs["password"] == TOKEN
+
+
+@pytest.mark.parametrize(
+    "failure",
+    [ClientAuthenticationError(message="AADSTS70021: no matching federated identity record"), OSError("no file")],
+)
+def test_credential_is_closed_when_the_token_request_fails(pod_env, credential_cls, psycopg_connect, failure):
+    credential_cls.return_value.get_token.side_effect = failure
+    with pytest.raises(DataSourceConnectionException):
+        create_connection(infer(wif_connection()))
+    credential_cls.return_value.close.assert_called_once_with()
+
+
+def test_missing_azure_identity_names_the_extra_to_install(pod_env, psycopg_connect):
+    # azure-identity is the optional azure extra; None in sys.modules makes the import fail as if it were absent.
+    with patch.dict(sys.modules, {"azure.identity": None}):
+        with pytest.raises(DataSourceConnectionException, match=r"pip install \"soda-postgres\[azure\]\""):
+            create_connection(infer(wif_connection()))
+    psycopg_connect.assert_not_called()
 
 
 def test_each_connect_fetches_a_fresh_token(pod_env, credential_cls, psycopg_connect):
