@@ -48,3 +48,23 @@ def test_a_running_query_is_cancelled_by_the_job_id_it_was_given():
     assert client.cancelled == [(job_id, "EU")]
     connection._end_running_query(cursor)
     assert connection.cancel_running_query() is False
+
+
+def test_a_cancel_never_reaches_the_job_of_another_cursor():
+    client = FakeClient()
+    connection = connection_with(client)
+    ended, running = RecordingCursor(), RecordingCursor()
+    connection._start_running_query(ended, "SELECT 1")
+    connection._start_running_query(running, "SELECT 2")
+    connection._end_running_query(running)
+
+    # the first query is the one still tracked, so it is its job that is cancelled, not the last one started
+    assert connection.cancel_running_query() is True
+    assert client.cancelled == [(ended.calls[0][1], "EU")]
+
+
+def test_set_query_timeout_is_false_without_a_default_job_config():
+    client = FakeClient()
+    client.default_query_job_config = None
+
+    assert connection_with(client).set_query_timeout(60) is False

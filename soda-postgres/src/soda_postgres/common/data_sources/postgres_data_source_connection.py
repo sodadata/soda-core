@@ -1,5 +1,6 @@
 from __future__ import annotations
 
+import contextlib
 import logging
 import uuid
 from abc import ABC
@@ -258,8 +259,10 @@ class PostgresDataSourceConnection(DataSourceConnection):
             )
 
         try:
-            with self.connection.cursor(name=cursor_name, withhold=True) as cursor:
-                cursor.execute(sql)
+            with self.connection.cursor(name=cursor_name, withhold=True) as cursor, contextlib.ExitStack() as stack:
+                # tracked until the stream ends, so cancel_running_query reaches it
+                stack.callback(self._end_running_query, cursor)
+                self._start_running_query(cursor, sql)
                 description: tuple[tuple] = cursor.description
                 rows_processed: int = 0
                 batch_size: int = 1  # single probe row first, to size subsequent batches

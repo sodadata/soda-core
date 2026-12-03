@@ -138,6 +138,32 @@ def test_a_driver_that_cannot_cancel_answers_false_and_the_query_runs_on():
     assert outcome["value"].rows == [(1,)]
 
 
+class CancellableCursor:
+    def __init__(self):
+        self.cancels = 0
+
+    def cancel(self) -> None:
+        self.cancels += 1
+
+
+def test_a_query_stays_cancellable_after_a_query_run_inside_it_has_ended():
+    # a row callback, or the body of execute_query_iterate, runs queries of its own on the same connection
+    connection = connection_over(FakeDbApiConnection(BlockingCursor(has_cancel=False)))
+    outer, inner = CancellableCursor(), CancellableCursor()
+
+    connection._track_running_query(outer, "SELECT outer")
+    connection._track_running_query(inner, "SELECT inner")
+    assert connection.cancel_running_query() is True
+    assert (outer.cancels, inner.cancels) == (0, 1)
+
+    connection._end_running_query(inner)
+    assert connection.cancel_running_query() is True
+    assert (outer.cancels, inner.cancels) == (1, 1)
+
+    connection._end_running_query(outer)
+    assert connection.cancel_running_query() is False
+
+
 def test_nothing_to_cancel_before_any_query():
     connection = connection_over(FakeDbApiConnection(BlockingCursor(has_cancel=True)))
 
@@ -157,7 +183,9 @@ def test_timeouts_round_up_and_never_to_zero(seconds, milliseconds, whole_second
     assert query_timeout_seconds(seconds) == whole_seconds
 
 
-@pytest.mark.parametrize("seconds", [0, -1, float("nan")])
-def test_a_timeout_that_is_not_positive_is_refused(seconds):
+@pytest.mark.parametrize("seconds", [0, -1, float("nan"), float("inf")])
+def test_a_timeout_that_is_not_positive_and_finite_is_refused(seconds):
     with pytest.raises(ValueError, match="must be positive"):
         query_timeout_seconds(seconds)
+    with pytest.raises(ValueError, match="must be positive"):
+        query_timeout_milliseconds(seconds)

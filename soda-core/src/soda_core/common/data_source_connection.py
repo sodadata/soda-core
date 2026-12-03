@@ -206,19 +206,20 @@ def query_timeout_seconds(seconds: float) -> int:
 
 
 def _positive_ceil(value: float, seconds: float) -> int:
-    if not seconds > 0:
-        raise ValueError(f"A query timeout must be positive, got {seconds!r}")
+    if not 0 < seconds < math.inf:
+        raise ValueError(f"A query timeout must be positive and finite, got {seconds!r}")
     return max(1, math.ceil(value))
 
 
-# Guards DataSourceConnection._running_query. Class-wide rather than per instance, so a subclass or test double that
+# Guards DataSourceConnection._running_queries. Class-wide rather than per instance, so a subclass or test double that
 # skips __init__ still works; it is held only to swap a reference.
 _RUNNING_QUERY_LOCK = threading.Lock()
 
 
 class DataSourceConnection(ABC):
-    # The cursor and SQL of the query in flight, read by cancel_running_query from another thread.
-    _running_query: Optional[tuple[Any, str]] = None
+    # The cursor and SQL of each query in flight, innermost last, read by cancel_running_query from another thread.
+    # More than one when a row callback, or the body of execute_query_iterate, runs a query of its own.
+    _running_queries: tuple[tuple[Any, str], ...] = ()
 
     MAX_CHARS_PER_STRING = int(os.environ.get("SODA_DEBUG_PRINT_VALUE_MAX_CHARS", 256))
     MAX_ROWS = int(os.environ.get("SODA_DEBUG_PRINT_RESULT_MAX_ROWS", 20))
@@ -547,27 +548,31 @@ class DataSourceConnection(ABC):
 
     def _track_running_query(self, cursor: Any, sql: str) -> None:
         with _RUNNING_QUERY_LOCK:
-            self._running_query = (cursor, sql)
+            self._running_queries = (*self._running_queries, (cursor, sql))
 
     def _end_running_query(self, cursor: Any) -> None:
         with _RUNNING_QUERY_LOCK:
-            if self._running_query is not None and self._running_query[0] is cursor:
-                self._running_query = None
+            self._running_queries = tuple(running for running in self._running_queries if running[0] is not cursor)
 
     def cancel_running_query(self) -> bool:
         """Asks the warehouse to stop the query running on this connection. Safe to call from another thread while
-        ``execute_query``, ``execute_update``, ``execute_query_one_by_one`` or ``execute_query_iterate`` blocks.
+        ``execute_query``, ``execute_update``, ``execute_query_one_by_one``,
+        ``execute_query_one_by_one_prefer_streaming`` or ``execute_query_iterate`` blocks.
 
         Returns True when a cancel was sent; the blocked call then raises the driver's error, typically once the
         warehouse has stopped the query. False when no query is running or this data source cannot cancel one.
-        Errors from the driver's cancel call are raised. Meant for a query that has been running a while: a cancel
-        sent in the instant before the driver has handed the query to the warehouse can be lost.
+        Errors from the driver's cancel call are raised.
+
+        Meant for a query that has been running a while, on a connection the caller is giving up on. A cancel sent
+        in the instant before the driver has handed the query to the warehouse can be lost. One sent in the instant
+        the query ends can, where the driver cancels through the connection rather than the cursor (psycopg,
+        DuckDB), stop the next query on this connection instead.
         """
         with _RUNNING_QUERY_LOCK:
-            running = self._running_query
-        if running is None:
+            running_queries = self._running_queries
+        if not running_queries:
             return False
-        cursor, sql = running
+        cursor, sql = running_queries[-1]
         return self._cancel_query(cursor, sql)
 
     def _cancel_query(self, cursor: Any, sql: str) -> bool:

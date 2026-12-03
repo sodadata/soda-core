@@ -167,18 +167,22 @@ class BigQueryDataSourceConnection(DataSourceConnection):
         # https://cloud.google.com/python/docs/reference/bigquery/latest/google.cloud.bigquery.job.QueryJobConfig#google_cloud_bigquery_job_QueryJobConfig_job_timeout_ms:
         # BigQuery cancels a job that runs longer. Set on the client's default job config, which every query of the
         # DB-API connection is merged with.
-        self.client.default_query_job_config.job_timeout_ms = query_timeout_milliseconds(seconds)
+        job_config = self.client.default_query_job_config
+        if not hasattr(job_config, "job_timeout_ms"):
+            # no default job config, or a google-cloud-bigquery from before it had job_timeout_ms
+            return False
+        job_config.job_timeout_ms = query_timeout_milliseconds(seconds)
         return True
 
     def _cursor_execute(self, cursor, sql: str) -> None:
         # The DB-API cursor neither cancels nor exposes its job while it runs; naming the job lets
-        # _cancel_query cancel it by id.
+        # _cancel_query cancel it by id. Kept on the cursor, so a cancel never reaches another cursor's job.
         job_id = f"soda_{uuid.uuid4().hex}"
-        self._running_job_id = job_id
+        cursor._soda_job_id = job_id
         cursor.execute(sql, job_id=job_id)
 
     def _cancel_query(self, cursor, sql: str) -> bool:
-        job_id = getattr(self, "_running_job_id", None)
+        job_id = getattr(cursor, "_soda_job_id", None)
         if job_id is None:
             return False
         self.client.cancel_job(job_id, location=self.location)

@@ -165,11 +165,13 @@ class SnowflakeDataSourceConnection(DataSourceConnection):
         # A Snowflake cursor has no cancel(). The connector cancels its own queries (on a timeout or an interrupt)
         # by the request id it sent the query with, which it sets before the query starts; the query id (sfqid)
         # that the public abort_query takes is only known once the query has returned.
+        # Both are private to the connector, so a connector without them cannot cancel rather than fails.
         request_id = getattr(cursor, "_request_id", None)
-        if request_id is None:
+        cancel_query = getattr(self.connection, "_cancel_query", None)
+        if request_id is None or not callable(cancel_query):
             return False
         # the connector strips the SQL like this before sending it, and cancels with the same text
-        self.connection._cancel_query(sql.strip(" \t\n\r"), request_id)
+        cancel_query(sql.strip(" \t\n\r"), request_id)
         return True
 
     def _fetch_session_timezone(self) -> tzinfo:
@@ -224,7 +226,7 @@ class SnowflakeDataSourceConnection(DataSourceConnection):
         try:
             if log_query:
                 logger.debug(f"SQL query one-by-one (one result batch at a time, no read-ahead):\n{sql}")
-            cursor.execute(sql)
+            self._start_running_query(cursor, sql)
             description: tuple[tuple] = cursor.description
             rows: Iterator[tuple] = self._iterate_rows_one_batch_at_a_time(cursor)
             rows_processed: int = 0
@@ -236,6 +238,7 @@ class SnowflakeDataSourceConnection(DataSourceConnection):
                 rows_processed += 1
                 row_callback(row, description)
         finally:
+            self._end_running_query(cursor)
             cursor.close()
         return description
 
