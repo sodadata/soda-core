@@ -174,12 +174,48 @@ def test_acquire_token_maps_an_entra_rejection_and_closes_the_credential(credent
     credential_cls.return_value.close.assert_called_once_with()
 
 
-def test_acquire_token_maps_any_other_failure_and_closes_the_credential(credential_cls):
-    credential_cls.return_value.get_token.side_effect = OSError("No such file")
+def _token_file_or_network_failures():
+    from azure.core.exceptions import HttpResponseError, ServiceRequestError, ServiceResponseError
+
+    return [
+        OSError("No such file"),
+        ServiceRequestError("Failed to resolve 'login.microsoftonline.com'"),
+        ServiceResponseError("Connection aborted"),
+        HttpResponseError(message="Bad gateway"),
+    ]
+
+
+@pytest.mark.parametrize("index", range(4))
+def test_acquire_token_maps_a_token_file_or_network_failure_and_closes_the_credential(credential_cls, index):
+    failure = _token_file_or_network_failures()[index]
+    credential_cls.return_value.get_token.side_effect = failure
     with pytest.raises(DataSourceConnectionException, match="Could not get an Entra access token") as e:
         acquire_token(IDENTITY, SCOPE)
-    assert isinstance(e.value.__cause__, OSError)
+    assert e.value.__cause__ is failure
     credential_cls.return_value.close.assert_called_once_with()
+
+
+@pytest.mark.parametrize("failure", [TypeError("bad argument"), ValueError("bad authority host")])
+def test_acquire_token_does_not_report_an_unexpected_error_as_a_pod_or_network_problem(credential_cls, failure):
+    credential_cls.return_value.get_token.side_effect = failure
+    with pytest.raises(type(failure)) as e:
+        acquire_token(IDENTITY, SCOPE)
+    assert e.value is failure
+    credential_cls.return_value.close.assert_called_once_with()
+
+
+def test_a_failing_close_does_not_discard_the_token(credential_cls):
+    credential_cls.return_value.close.side_effect = RuntimeError("transport already closed")
+    assert acquire_token(IDENTITY, SCOPE) == TOKEN
+
+
+def test_a_failing_close_does_not_hide_the_entra_rejection(credential_cls):
+    from azure.core.exceptions import ClientAuthenticationError
+
+    credential_cls.return_value.get_token.side_effect = ClientAuthenticationError(message=AADSTS_NOT_FOUND_MESSAGE)
+    credential_cls.return_value.close.side_effect = RuntimeError("transport already closed")
+    with pytest.raises(DataSourceConnectionException, match="Entra ID rejected the workload identity token exchange"):
+        acquire_token(IDENTITY, SCOPE)
 
 
 def test_request_token_leaves_the_credential_open():

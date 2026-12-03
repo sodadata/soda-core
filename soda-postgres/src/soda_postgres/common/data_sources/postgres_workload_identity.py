@@ -44,6 +44,10 @@ AZURE_IDENTITY_MISSING = (
     "authentication: workloadidentity needs the azure-identity package, which is not installed. Install it with "
     'the azure extra: pip install "soda-postgres[azure]"'
 )
+AZURE_IDENTITY_BROKEN = (
+    "authentication: workloadidentity needs the azure-identity package, which could not be imported: {error}. "
+    'Reinstall it with the azure extra: pip install --force-reinstall "soda-postgres[azure]"'
+)
 
 
 def acquire_token(config: PostgresWorkloadIdentityAuthentication) -> tuple[str, WorkloadIdentity]:
@@ -52,7 +56,11 @@ def acquire_token(config: PostgresWorkloadIdentityAuthentication) -> tuple[str, 
     try:
         import azure.identity  # noqa: F401
     except ImportError as e:
-        raise DataSourceConnectionException(AZURE_IDENTITY_MISSING) from e
+        # Only a missing azure or azure.identity module means the extra is not installed. An installed
+        # azure-identity whose own dependency (msal, cryptography, ...) fails to import is a different fix.
+        if e.name in ("azure", "azure.identity"):
+            raise DataSourceConnectionException(AZURE_IDENTITY_MISSING) from e
+        raise DataSourceConnectionException(AZURE_IDENTITY_BROKEN.format(error=f"{type(e).__name__}: {e}")) from e
 
     identity = azure_workload_identity.resolve_workload_identity(config.tenant_id, config.client_id)
     token = azure_workload_identity.acquire_token(identity, config.scope or AZURE_POSTGRES_TOKEN_SCOPE)

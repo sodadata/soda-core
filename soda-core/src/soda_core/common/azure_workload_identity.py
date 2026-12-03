@@ -15,12 +15,16 @@ functions that need it. A missing package surfaces as the ``ImportError`` of tha
 
 from __future__ import annotations
 
+import logging
 import os
 import string
 from dataclasses import dataclass
 from typing import Optional
 
 from soda_core.common.exceptions import DataSourceConnectionException
+from soda_core.common.logging_constants import soda_logger
+
+logger: logging.Logger = soda_logger
 
 WORKLOAD_IDENTITY_SETUP_HINT = (
     "Label the runner's pod with 'azure.workload.identity/use: \"true\"' so that the Azure workload identity "
@@ -107,15 +111,22 @@ def build_credential(identity: WorkloadIdentity):
 def request_token(credential, identity: WorkloadIdentity, scope: str) -> str:
     """Asks the credential for an access token for the scope. For a credential that outlives one request;
     azure-identity caches the token and renews it shortly before it expires."""
-    from azure.core.exceptions import ClientAuthenticationError
+    from azure.core.exceptions import (
+        ClientAuthenticationError,
+        HttpResponseError,
+        ServiceRequestError,
+        ServiceResponseError,
+    )
 
     try:
         return credential.get_token(scope).token
     except ClientAuthenticationError as e:
         raise entra_rejection(e, identity) from e
-    except Exception as e:
-        # Not an answer from Entra: an unreadable token file (OSError), an unreachable Entra endpoint
-        # (azure-core's ServiceRequestError), ...
+    except (OSError, ServiceRequestError, ServiceResponseError, HttpResponseError) as e:
+        # Not an answer from Entra: an unreadable token file (OSError), an Entra endpoint that cannot be reached
+        # or does not answer properly (azure-core's ServiceRequestError, ServiceResponseError and, for an HTTP
+        # error that is not an authentication answer, HttpResponseError). Anything else, such as a TypeError or
+        # ValueError from a bad setting or a bug, is not a pod or network problem and is raised as it is.
         raise token_request_failure(e, identity) from e
 
 
@@ -127,7 +138,11 @@ def acquire_token(identity: WorkloadIdentity, scope: str) -> str:
     finally:
         # A credential is built for every call, so its HTTP transport is released here rather than left to the
         # garbage collector. The token is a plain string and stays usable.
-        credential.close()
+        try:
+            credential.close()
+        except Exception as e:
+            # A failing close must not replace the token or the error of the request itself.
+            logger.debug(f"Could not close the workload identity credential: {type(e).__name__}: {e}")
 
 
 def entra_rejection(error, identity: WorkloadIdentity) -> DataSourceConnectionException:
