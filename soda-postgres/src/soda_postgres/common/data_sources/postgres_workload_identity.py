@@ -63,6 +63,10 @@ VALID_TENANT_ID_CHARACTERS = frozenset(string.ascii_letters + string.digits + "-
 # What Azure Database for PostgreSQL answers when the token is valid but no role of that name accepts it.
 PASSWORD_AUTHENTICATION_FAILED = "password authentication failed for user"
 REDACTED = "<redacted>"
+AZURE_IDENTITY_MISSING = (
+    "authentication: workloadidentity needs the azure-identity package, which is not installed. Install it with "
+    'the azure extra: pip install "soda-postgres[azure]"'
+)
 
 
 @dataclass(frozen=True)
@@ -102,9 +106,12 @@ def resolve_workload_identity(config: PostgresWorkloadIdentityAuthentication) ->
 
 def acquire_token(config: PostgresWorkloadIdentityAuthentication) -> tuple[str, WorkloadIdentity]:
     """Returns a fresh Entra access token for the configured scope, and the identity it was requested for."""
-    # Imported here so that azure.identity is only loaded by the variant that needs it.
-    from azure.core.exceptions import ClientAuthenticationError
-    from azure.identity import WorkloadIdentityCredential
+    # Imported here because azure-identity is an optional dependency (the azure extra): only this variant needs it.
+    try:
+        from azure.core.exceptions import ClientAuthenticationError
+        from azure.identity import WorkloadIdentityCredential
+    except ImportError as e:
+        raise DataSourceConnectionException(AZURE_IDENTITY_MISSING) from e
 
     identity = resolve_workload_identity(config)
     # Construct WorkloadIdentityCredential explicitly, never DefaultAzureCredential, so a scan pod has no
@@ -122,6 +129,10 @@ def acquire_token(config: PostgresWorkloadIdentityAuthentication) -> tuple[str, 
         # Not an answer from Entra: an unreadable token file (OSError), an unreachable Entra endpoint
         # (azure-core's ServiceRequestError), ...
         raise token_request_failure(e, identity) from e
+    finally:
+        # A credential is built for every connection, so its HTTP transport is released here rather than left
+        # to the garbage collector. The token is a plain string and stays usable.
+        credential.close()
     return token, identity
 
 

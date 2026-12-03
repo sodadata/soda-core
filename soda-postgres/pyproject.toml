@@ -10,6 +10,11 @@ authors = [
 dependencies = [
     "soda-core==4.33.1rc0",
     "psycopg[binary]>=3.2",
+]
+
+[project.optional-dependencies]
+# Only authentication: workloadidentity (Azure Database for PostgreSQL) needs it.
+azure = [
     "azure-identity>=1.17.1,<2",
 ]
 
