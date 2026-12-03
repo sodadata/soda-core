@@ -8,17 +8,27 @@ from pathlib import Path
 from typing import Callable, ClassVar, Dict, Literal, Optional, Union
 
 import psycopg
-from pydantic import Field, IPvAnyAddress, SecretStr, field_validator
+from pydantic import ConfigDict, Field, IPvAnyAddress, SecretStr, field_validator
 from soda_core.common.data_source_connection import (
     DataSourceConnection,
     memory_optimized_driver_settings,
     parse_session_timezone,
 )
 from soda_core.common.data_source_results import QueryResult
+from soda_core.common.exceptions import DataSourceConnectionException
 from soda_core.common.logging_constants import soda_logger
 from soda_core.common.value_size import estimate_value_size
 from soda_core.model.data_source.data_source import DataSourceBase
 from soda_core.model.data_source.data_source_connection_properties import DataSourceConnectionProperties
+from soda_postgres.common.data_sources.postgres_workload_identity import (
+    AUTHENTICATION_WORKLOAD_IDENTITY,
+    AZURE_POSTGRES_TOKEN_SCOPES,
+    TLS_SSLMODES,
+    VALID_TENANT_ID_CHARACTERS,
+    acquire_token,
+    postgres_rejection,
+    redact,
+)
 
 logger: logging.Logger = soda_logger
 
@@ -45,6 +55,8 @@ def _estimate_row_bytes(row: tuple) -> int:
 class PostgresConnectionProperties(DataSourceConnectionProperties, ABC):
     field_mapping: ClassVar[Dict[str, str]] = {
         "database": "dbname",
+        # libpq calls it connect_timeout and refuses any other spelling.
+        "connection_timeout": "connect_timeout",
     }
 
 
@@ -78,7 +90,105 @@ class PostgresConnectionPasswordFile(PostgresConnectionPropertiesBase):
     password_file: Path = Field(..., description="Path to file containing database password")
 
 
+class PostgresWorkloadIdentityAuthentication(PostgresConnectionPropertiesBase):
+    """Entra workload identity federation for Azure Database for PostgreSQL: the pod's projected service-account
+    token is exchanged for an access token of a user-assigned managed identity, which is sent as the password of
+    the login. No credential is stored."""
+
+    # Rejects leftover credential keys (password, password_file, client_secret, ...) instead of keeping them as
+    # extras that would be passed to libpq. This also rejects the libpq pass-through keys that the password
+    # variants accept as extras (connect_timeout, options, application_name, ...): only declared properties are
+    # supported here, so the connect timeout is set with connection_timeout.
+    model_config = ConfigDict(extra="forbid")
+
+    # Required (no default) so that YAML without an authentication key never resolves to this variant.
+    authentication: Literal["workloadidentity"] = Field(..., description="Authentication type")
+    client_id: Optional[str] = Field(
+        None, description="Client ID of the managed identity; defaults to AZURE_CLIENT_ID from the pod environment"
+    )
+    tenant_id: Optional[str] = Field(
+        None,
+        description="Entra tenant ID of the managed identity; defaults to AZURE_TENANT_ID from the pod environment",
+    )
+    scope: Optional[str] = Field(
+        None,
+        description="Token scope; leave out for the Azure public cloud, set only for a sovereign cloud",
+    )
+    # The access token is sent at login, so it must never travel over an unencrypted connection.
+    sslmode: Literal["require", "verify-ca", "verify-full"] = Field(
+        "require", description="SSL mode for the connection; at least require with workload identity"
+    )
+
+    # Consumed to request the token, never passed to psycopg.
+    _soda_only_fields: ClassVar[tuple] = ("authentication", "client_id", "tenant_id", "scope")
+
+    @field_validator("sslmode", mode="before")
+    @classmethod
+    def _sslmode_uses_tls(cls, sslmode):
+        if sslmode not in TLS_SSLMODES:
+            raise ValueError(
+                f"sslmode '{sslmode}' is not allowed with workload identity authentication: the Entra access token "
+                f"is sent at login and needs TLS. Use one of {', '.join(TLS_SSLMODES)}, or leave sslmode out for "
+                f"require."
+            )
+        return sslmode
+
+    @field_validator("client_id")
+    @classmethod
+    def _client_id_is_not_empty(cls, client_id: Optional[str]) -> Optional[str]:
+        # Pydantic runs this only when client_id is present, so leaving it out still falls back to AZURE_CLIENT_ID.
+        # A null or blank value is rejected rather than quietly falling back to it, which may be another identity.
+        if client_id is None or not client_id.strip():
+            raise ValueError(
+                "client_id on the connection is empty. Set it to the client ID of the managed identity, or leave "
+                "client_id out to use AZURE_CLIENT_ID from the pod environment."
+            )
+        return client_id.strip()
+
+    @field_validator("tenant_id")
+    @classmethod
+    def _tenant_id_is_valid(cls, tenant_id: Optional[str]) -> Optional[str]:
+        # Runs only when tenant_id is present, so leaving it out still falls back to AZURE_TENANT_ID. A null (an
+        # unset ${env.X}) or blank value is rejected rather than quietly falling back to it.
+        if tenant_id is None or not tenant_id.strip():
+            raise ValueError(
+                "tenant_id on the connection is empty. Set it to the Entra tenant ID of the managed identity, or "
+                "leave tenant_id out to use AZURE_TENANT_ID from the pod environment."
+            )
+        tenant_id = tenant_id.strip()
+        # azure.identity puts the tenant ID into the token URL unchecked, so this is the only check on the value.
+        # Not echoed, as a secret may have been pasted here.
+        if any(c not in VALID_TENANT_ID_CHARACTERS for c in tenant_id):
+            raise ValueError(
+                "tenant_id on the connection is not a valid Entra tenant ID: use the tenant's GUID or its domain "
+                "name (such as contoso.onmicrosoft.com), which contain only letters, digits, '-' and '.'."
+            )
+        return tenant_id
+
+    @field_validator("scope")
+    @classmethod
+    def _scope_is_azure_postgres(cls, scope: Optional[str]) -> Optional[str]:
+        # Left out means the Azure public cloud.
+        if scope is not None and scope not in AZURE_POSTGRES_TOKEN_SCOPES:
+            raise ValueError(
+                f"Scope '{scope}' is not supported with workload identity authentication: the token is only "
+                f"requested for Azure Database for PostgreSQL. Leave scope out for the Azure public cloud, or use "
+                f"one of {', '.join(AZURE_POSTGRES_TOKEN_SCOPES)}."
+            )
+        return scope
+
+    def to_connection_kwargs(self) -> dict:
+        connection_kwargs = super().to_connection_kwargs()
+        for field_name in self._soda_only_fields:
+            connection_kwargs.pop(field_name, None)
+        return connection_kwargs
+
+
 class PostgresDataSource(DataSourceBase, ABC):
+    # Keeps resolved secrets out of validation errors: a leftover password on the workloadidentity variant fails
+    # with extra_forbidden, whose message would otherwise carry the value.
+    model_config = ConfigDict(hide_input_in_errors=True)
+
     type: Literal["postgres"] = Field("postgres")
     connection_properties: PostgresConnectionProperties = Field(
         ..., alias="connection", description="Data source connection details"
@@ -86,6 +196,14 @@ class PostgresDataSource(DataSourceBase, ABC):
 
     @field_validator("connection_properties", mode="before")
     def infer_connection_type(cls, value):
+        if "authentication" in value:
+            if value["authentication"] == AUTHENTICATION_WORKLOAD_IDENTITY:
+                return PostgresWorkloadIdentityAuthentication(**value)
+            raise ValueError(
+                f"Unsupported authentication on a postgres connection. The supported value is "
+                f"'{AUTHENTICATION_WORKLOAD_IDENTITY}'; leave authentication out to log in with password or "
+                f"password_file."
+            )
         if "password" in value:
             return PostgresConnectionPassword(**value)
         elif "password_file" in value:
@@ -106,9 +224,29 @@ class PostgresDataSourceConnection(DataSourceConnection):
                 config_dict = config.model_dump(exclude="password_file")
                 config_dict["password"] = f.read().strip()
                 config = PostgresConnectionPassword(**config_dict)
+        if isinstance(config, PostgresWorkloadIdentityAuthentication):
+            return self._create_workload_identity_connection(config)
         connection_kwargs = config.to_connection_kwargs()
         connection = psycopg.connect(**connection_kwargs)
         return connection
+
+    @staticmethod
+    def _create_workload_identity_connection(config: PostgresWorkloadIdentityAuthentication):
+        # Called for every new connection, so each one logs in with a fresh token. Postgres checks the token
+        # only at login, so an open session keeps working after the token expires.
+        token, identity = acquire_token(config)
+        connection_kwargs = config.to_connection_kwargs()
+        connection_kwargs["password"] = token
+        try:
+            return psycopg.connect(**connection_kwargs)
+        except psycopg.Error as e:
+            # libpq does not echo the password, but the token is kept out of the message and the traceback
+            # (from None) in case a driver or proxy ever does.
+            error_message = redact(str(e), token)
+            rejection = postgres_rejection(error_message, config, identity)
+            if rejection is not None:
+                raise rejection from None
+            raise DataSourceConnectionException(f"Could not connect with workload identity: {error_message}") from None
 
     def _fetch_session_timezone(self) -> tzinfo:
         with self.connection.cursor() as cursor:

@@ -2380,11 +2380,18 @@ dependencies = [
     { name = "soda-core" },
 ]
 
+[package.optional-dependencies]
+azure = [
+    { name = "azure-identity" },
+]
+
 [package.metadata]
 requires-dist = [
+    { name = "azure-identity", marker = "extra == 'azure'", specifier = ">=1.17.1,<2" },
     { name = "psycopg", extras = ["binary"], specifier = ">=3.2" },
     { name = "soda-core", editable = "soda-core" },
 ]
+provides-extras = ["azure"]
 
 [[package]]
 name = "soda-redshift"
