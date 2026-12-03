@@ -13,6 +13,7 @@ from soda_core.common.data_source_connection import (
     DataSourceConnection,
     memory_optimized_driver_settings,
     parse_session_timezone,
+    query_timeout_milliseconds,
 )
 from soda_core.common.data_source_results import QueryResult
 from soda_core.common.logging_constants import soda_logger
@@ -109,6 +110,12 @@ class PostgresDataSourceConnection(DataSourceConnection):
         connection_kwargs = config.to_connection_kwargs()
         connection = psycopg.connect(**connection_kwargs)
         return connection
+
+    def set_query_timeout(self, seconds: float) -> bool:
+        # https://www.postgresql.org/docs/current/runtime-config-client.html#GUC-STATEMENT-TIMEOUT; an integer
+        # without a unit is milliseconds. execute_update commits, so a later rollback does not undo the SET.
+        self.execute_update(f"SET statement_timeout = {query_timeout_milliseconds(seconds)}")
+        return True
 
     def _fetch_session_timezone(self) -> tzinfo:
         with self.connection.cursor() as cursor:

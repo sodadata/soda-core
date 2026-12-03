@@ -15,6 +15,7 @@ from soda_core.common.data_source_connection import (
     DataSourceConnection,
     memory_optimized_driver_settings,
     parse_session_timezone,
+    query_timeout_seconds,
 )
 from soda_core.common.logging_constants import soda_logger
 from soda_core.model.data_source.data_source import DataSourceBase
@@ -154,6 +155,22 @@ class SnowflakeDataSourceConnection(DataSourceConnection):
             application="Soda",
             **config.to_connection_kwargs(),
         )
+
+    def set_query_timeout(self, seconds: float) -> bool:
+        # https://docs.snowflake.com/en/sql-reference/parameters#statement-timeout-in-seconds
+        self.execute_update(f"ALTER SESSION SET STATEMENT_TIMEOUT_IN_SECONDS = {query_timeout_seconds(seconds)}")
+        return True
+
+    def _cancel_query(self, cursor, sql: str) -> bool:
+        # A Snowflake cursor has no cancel(). The connector cancels its own queries (on a timeout or an interrupt)
+        # by the request id it sent the query with, which it sets before the query starts; the query id (sfqid)
+        # that the public abort_query takes is only known once the query has returned.
+        request_id = getattr(cursor, "_request_id", None)
+        if request_id is None:
+            return False
+        # the connector strips the SQL like this before sending it, and cancels with the same text
+        self.connection._cancel_query(sql.strip(" \t\n\r"), request_id)
+        return True
 
     def _fetch_session_timezone(self) -> tzinfo:
         with self.connection.cursor() as cursor:

@@ -2,6 +2,7 @@ from __future__ import annotations
 
 import json
 import logging
+import uuid
 from abc import ABC
 from datetime import timezone, tzinfo
 from typing import Literal, Optional, Union
@@ -13,7 +14,7 @@ from google.cloud.bigquery import dbapi
 from google.cloud.bigquery.table import Row
 from google.oauth2.service_account import Credentials
 from pydantic import Field, SecretStr
-from soda_core.common.data_source_connection import DataSourceConnection
+from soda_core.common.data_source_connection import DataSourceConnection, query_timeout_milliseconds
 from soda_core.common.logging_constants import soda_logger
 from soda_core.model.data_source.data_source import DataSourceBase
 from soda_core.model.data_source.data_source_connection_properties import DataSourceConnectionProperties
@@ -161,6 +162,27 @@ class BigQueryDataSourceConnection(DataSourceConnection):
 
     def _format_row(self, row: Row) -> tuple:
         return tuple(row.values())
+
+    def set_query_timeout(self, seconds: float) -> bool:
+        # https://cloud.google.com/python/docs/reference/bigquery/latest/google.cloud.bigquery.job.QueryJobConfig#google_cloud_bigquery_job_QueryJobConfig_job_timeout_ms:
+        # BigQuery cancels a job that runs longer. Set on the client's default job config, which every query of the
+        # DB-API connection is merged with.
+        self.client.default_query_job_config.job_timeout_ms = query_timeout_milliseconds(seconds)
+        return True
+
+    def _cursor_execute(self, cursor, sql: str) -> None:
+        # The DB-API cursor neither cancels nor exposes its job while it runs; naming the job lets
+        # _cancel_query cancel it by id.
+        job_id = f"soda_{uuid.uuid4().hex}"
+        self._running_job_id = job_id
+        cursor.execute(sql, job_id=job_id)
+
+    def _cancel_query(self, cursor, sql: str) -> bool:
+        job_id = getattr(self, "_running_job_id", None)
+        if job_id is None:
+            return False
+        self.client.cancel_job(job_id, location=self.location)
+        return True
 
     def _fetch_session_timezone(self) -> tzinfo:
         # BigQuery always operates in UTC; there is no per-session TZ knob.

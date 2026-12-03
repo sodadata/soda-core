@@ -14,7 +14,7 @@ from typing import Any, Callable, Literal, Optional, TypeVar, Union
 import pyodbc
 from pydantic import ConfigDict, Field, SecretStr, field_validator
 from soda_core.__version__ import SODA_CORE_VERSION
-from soda_core.common.data_source_connection import DataSourceConnection
+from soda_core.common.data_source_connection import DataSourceConnection, query_timeout_seconds
 from soda_core.common.data_source_results import QueryResult
 from soda_core.common.exceptions import DataSourceConnectionException
 from soda_core.common.logging_constants import soda_logger
@@ -506,6 +506,13 @@ class SqlServerDataSourceConnection(DataSourceConnection):
 
     def _execute_query_get_result_row_column_name(self, column) -> str:
         return column[0]
+
+    def set_query_timeout(self, seconds: float) -> bool:
+        # pyodbc's Connection.timeout (https://github.com/mkleehammer/pyodbc/wiki/Connection#timeout) is the ODBC
+        # query timeout, in seconds, for every cursor the connection creates after it is set: the driver cancels a
+        # statement that runs longer. SQL Server has no server-side statement timeout to set instead.
+        self.connection.timeout = query_timeout_seconds(seconds)
+        return True
 
     def _fetch_session_timezone(self) -> tzinfo:
         # Use SYSDATETIMEOFFSET() instead of CURRENT_TIMEZONE_ID() so the same query works

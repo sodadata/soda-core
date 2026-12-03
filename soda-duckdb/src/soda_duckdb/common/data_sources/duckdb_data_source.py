@@ -269,6 +269,13 @@ class DuckDBDataSourceConnection(DataSourceConnection):
         except Exception as e:
             raise DataSourceConnectionException(e)
 
+    def _cancel_query(self, cursor, sql: str) -> bool:
+        # https://duckdb.org/docs/stable/clients/python/reference/index#duckdb.DuckDBPyConnection.interrupt: the
+        # running query raises duckdb.InterruptException. DuckDB has no statement timeout, so set_query_timeout
+        # keeps the base's False.
+        self.connection.interrupt()
+        return True
+
     def _fetch_session_timezone(self) -> tzinfo:
         with self.connection.cursor() as cursor:
             cursor.execute("SELECT current_setting('TimeZone')")
