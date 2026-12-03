@@ -84,6 +84,11 @@ class UnsupportedSqlStatementError(SodaCoreException):
     """Indicates a SQL dialect was asked to render a statement or clause it does not support."""
 
 
+class StreamingNotSupportedError(SodaCoreException):
+    """Indicates a connection cannot stream the rows of a query, because of its kind or its current state. A caller can
+    catch it and read the whole result instead."""
+
+
 class InvalidRegexException(InvalidContractException):
     """Indicates the regex is invalid."""
 
