@@ -21,9 +21,7 @@ from typing import TYPE_CHECKING, Optional
 from soda_core.common.exceptions import DataSourceConnectionException
 
 if TYPE_CHECKING:
-    from soda_postgres.common.data_sources.postgres_data_source_connection import (
-        PostgresWorkloadIdentityAuthentication,
-    )
+    from soda_postgres.common.data_sources.postgres_data_source_connection import PostgresWorkloadIdentityAuthentication
 
 AUTHENTICATION_WORKLOAD_IDENTITY = "workloadidentity"
 
