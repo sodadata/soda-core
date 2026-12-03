@@ -10,6 +10,7 @@ from typing import Callable, ClassVar, Dict, Literal, Optional, Union
 
 import psycopg
 from pydantic import ConfigDict, Field, IPvAnyAddress, SecretStr, field_validator
+from soda_core.common.azure_workload_identity import VALID_TENANT_ID_CHARACTERS
 from soda_core.common.data_source_connection import (
     DataSourceConnection,
     memory_optimized_driver_settings,
@@ -26,7 +27,6 @@ from soda_postgres.common.data_sources.postgres_workload_identity import (
     AUTHENTICATION_WORKLOAD_IDENTITY,
     AZURE_POSTGRES_TOKEN_SCOPES,
     TLS_SSLMODES,
-    VALID_TENANT_ID_CHARACTERS,
     acquire_token,
     postgres_rejection,
     redact,
