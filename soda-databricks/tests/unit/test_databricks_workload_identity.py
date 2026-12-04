@@ -4,6 +4,7 @@ No live database and no Entra: WorkloadIdentityCredential and sql.connect are mo
 """
 
 import logging
+import time
 from types import SimpleNamespace
 from unittest.mock import MagicMock, patch
 
@@ -65,7 +66,8 @@ def pod_env(monkeypatch):
 def credential_cls():
     """WorkloadIdentityCredential mocked; DefaultAzureCredential made to fail if anything constructs it."""
     with patch("azure.identity.WorkloadIdentityCredential") as cls, patch(
-        "azure.identity.DefaultAzureCredential", side_effect=AssertionError("DefaultAzureCredential must not be used")
+        "azure.identity.DefaultAzureCredential",
+        side_effect=AssertionError("DefaultAzureCredential must not be used"),
     ) as default_cls:
         cls.return_value.get_token.return_value = SimpleNamespace(token=TOKEN, expires_on=0)
         cls.default_cls = default_cls
@@ -84,7 +86,12 @@ def connect(props, connect_side_effect=None):
 
 @pytest.mark.parametrize(
     "extra",
-    [{}, {"client_id": "yaml-client"}, {"tenant_id": "yaml-tenant"}, {"client_id": "c", "tenant_id": "t"}],
+    [
+        {},
+        {"client_id": "yaml-client"},
+        {"tenant_id": "yaml-tenant"},
+        {"client_id": "c", "tenant_id": "t"},
+    ],
 )
 def test_parses_with_and_without_client_and_tenant_id(extra):
     props = infer(wif_connection(**extra))
@@ -103,7 +110,8 @@ def test_parses_with_and_without_client_and_tenant_id(extra):
 )
 def test_leftover_credential_keys_do_not_replace_the_workload_identity(pod_env, credential_cls, leftover):
     """Unknown keys are kept and passed to the connector, as in every other mode. A leftover credential does not
-    change how the scan authenticates: the connector uses credentials_provider before any other auth argument."""
+    change how the scan authenticates: the connector uses credentials_provider before any other auth argument.
+    """
     props = infer(wif_connection(**leftover))
     assert isinstance(props, DatabricksAzureWorkloadIdentity)
 
@@ -148,7 +156,10 @@ def test_tenant_id_with_invalid_characters_is_rejected():
 
 def test_malformed_tenant_id_is_kept_out_of_data_source_errors():
     secret = "client~secret~pasted~into~tenant_id"
-    with pytest.raises(ValidationError, match="tenant_id on the connection is not a valid Entra tenant ID") as exc_info:
+    with pytest.raises(
+        ValidationError,
+        match="tenant_id on the connection is not a valid Entra tenant ID",
+    ) as exc_info:
         infer(wif_connection(tenant_id=secret))
     assert secret not in str(exc_info.value)
 
@@ -157,7 +168,14 @@ def test_other_modes_still_parse():
     base = {"host": "adb-123.azuredatabricks.net", "http_path": "/x"}
     assert isinstance(infer({**base, "access_token": "dapi"}), DatabricksTokenAuth)
     assert isinstance(
-        infer({**base, "auth_type": "databricks-oauth-m2m", "client_id": "c", "client_secret": "s"}),
+        infer(
+            {
+                **base,
+                "auth_type": "databricks-oauth-m2m",
+                "client_id": "c",
+                "client_secret": "s",
+            }
+        ),
         DatabricksOAuthM2M,
     )
     assert isinstance(
@@ -208,7 +226,7 @@ def test_connect_passes_credentials_provider_and_no_credential_kwargs(pod_env, c
 
 
 def test_credential_uses_pod_environment_by_default(pod_env, credential_cls):
-    connect(infer(wif_connection()))
+    connect(infer(wif_connection()))["credentials_provider"]()()
 
     credential_cls.assert_called_once_with(
         tenant_id="pod-tenant",
@@ -219,7 +237,7 @@ def test_credential_uses_pod_environment_by_default(pod_env, credential_cls):
 
 
 def test_yaml_client_and_tenant_id_override_pod_environment(pod_env, credential_cls):
-    connect(infer(wif_connection(client_id="yaml-client", tenant_id="yaml-tenant")))
+    connect(infer(wif_connection(client_id="yaml-client", tenant_id="yaml-tenant")))["credentials_provider"]()()
 
     credential_cls.assert_called_once_with(
         tenant_id="yaml-tenant",
@@ -232,14 +250,14 @@ def test_yaml_client_and_tenant_id_override_pod_environment(pod_env, credential_
 def test_yaml_ids_make_pod_ids_unnecessary(pod_env, credential_cls):
     pod_env.delenv("AZURE_TENANT_ID")
     pod_env.delenv("AZURE_CLIENT_ID")
-    connect(infer(wif_connection(client_id="yaml-client", tenant_id="yaml-tenant")))
+    connect(infer(wif_connection(client_id="yaml-client", tenant_id="yaml-tenant")))["credentials_provider"]()()
     credential_cls.assert_called_once()
 
 
-def test_each_header_factory_call_asks_the_credential_with_the_databricks_scope_only(pod_env, credential_cls):
-    """The connector calls the header factory when it opens the session and again shortly before the cached
-    token expires; each call must go back to the credential (which caches and refreshes), so a token that
-    expires mid-scan is replaced."""
+def test_each_header_factory_call_asks_for_a_token_with_the_databricks_scope_only(pod_env, credential_cls):
+    """The connector calls the header factory when it opens the session and again whenever it wants a header;
+    each call must ask for a token rather than reuse the one from connect time, so a token that expires
+    mid-scan is replaced."""
     credential_cls.return_value.get_token.side_effect = [
         SimpleNamespace(token="first-token", expires_on=1),
         SimpleNamespace(token="refreshed-token", expires_on=2),
@@ -257,14 +275,34 @@ def test_each_header_factory_call_asks_the_credential_with_the_databricks_scope_
     assert all(not c.kwargs for c in credential_cls.return_value.get_token.call_args_list)
 
 
+def test_a_connector_that_asks_for_a_header_on_every_request_reaches_entra_once(pod_env, credential_cls, monkeypatch):
+    """The connector version is the customer's choice, and not every version caches the header itself."""
+    from soda_core.common import azure_workload_identity
+
+    monkeypatch.setattr(azure_workload_identity, "_token_cache", {})
+    credential_cls.return_value.get_token.return_value = SimpleNamespace(
+        token=TOKEN, expires_on=int(time.time()) + 3600
+    )
+    header_factory = connect(infer(wif_connection()))["credentials_provider"]()
+
+    assert [header_factory() for _ in range(5)] == [{"Authorization": f"Bearer {TOKEN}"}] * 5
+    credential_cls.return_value.get_token.assert_called_once_with(AZURE_DATABRICKS_SCOPE)
+
+
 # --------------------------------------------------------------------------- diagnostics
 
 
 @pytest.mark.parametrize(
     "missing, expected",
     [
-        ("AZURE_TENANT_ID", "AZURE_TENANT_ID (or tenant_id in the connection) is not set"),
-        ("AZURE_CLIENT_ID", "AZURE_CLIENT_ID (or client_id in the connection) is not set"),
+        (
+            "AZURE_TENANT_ID",
+            "AZURE_TENANT_ID (or tenant_id in the connection) is not set",
+        ),
+        (
+            "AZURE_CLIENT_ID",
+            "AZURE_CLIENT_ID (or client_id in the connection) is not set",
+        ),
         ("AZURE_FEDERATED_TOKEN_FILE", "AZURE_FEDERATED_TOKEN_FILE is not set"),
     ],
 )

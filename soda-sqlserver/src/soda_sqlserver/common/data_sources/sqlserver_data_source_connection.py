@@ -1,19 +1,21 @@
 from __future__ import annotations
 
 import logging
-import os
 import random
-import string
 import struct
 import time
 from abc import ABC
-from dataclasses import dataclass
 from datetime import datetime, timedelta, timezone, tzinfo
 from typing import Any, Callable, Literal, Optional, TypeVar, Union
 
 import pyodbc
 from pydantic import ConfigDict, Field, SecretStr, field_validator
 from soda_core.__version__ import SODA_CORE_VERSION
+from soda_core.common.azure_workload_identity import (
+    VALID_TENANT_ID_CHARACTERS,
+    acquire_token,
+    resolve_workload_identity,
+)
 from soda_core.common.data_source_connection import DataSourceConnection
 from soda_core.common.data_source_results import QueryResult
 from soda_core.common.exceptions import DataSourceConnectionException
@@ -42,27 +44,6 @@ AZURE_SQL_TOKEN_SCOPES = (
 )
 # msodbcsql pre-connect attribute that carries an Entra access token (17 and 18 alike).
 SQL_COPT_SS_ACCESS_TOKEN = 1256
-WORKLOAD_IDENTITY_SETUP_HINT = (
-    "Label the runner's pod with 'azure.workload.identity/use: \"true\"' so that the Azure workload identity "
-    "webhook injects it, or mount the projected service account token and set AZURE_TENANT_ID, AZURE_CLIENT_ID "
-    "and AZURE_FEDERATED_TOKEN_FILE in the runner's Helm values."
-)
-CONNECTION_IDENTITY_HINT = (
-    "A single connection can instead set tenant_id and client_id itself, for a managed identity of its own or one "
-    "in another Entra tenant."
-)
-# Entra's error for a client ID that has no service principal in the tenant the token was requested from.
-AADSTS_APPLICATION_NOT_FOUND = "AADSTS700016"
-CROSS_TENANT_HINT = (
-    "The managed identity was not found in tenant '{tenant_id}'. If it lives in another Entra tenant, set "
-    "tenant_id on the connection to that tenant's ID."
-)
-CONFIGURED_TENANT_HINT = (
-    "The managed identity was not found in tenant '{tenant_id}', which is set as tenant_id on the connection. "
-    "Check that tenant_id and client_id on the connection are correct and belong to the same Entra tenant."
-)
-# The characters azure.identity accepts in a tenant ID: a GUID or a domain name such as contoso.onmicrosoft.com.
-VALID_TENANT_ID_CHARACTERS = frozenset(string.ascii_letters + string.digits + "-.")
 
 
 class SqlServerConnectionProperties(DataSourceConnectionProperties, ABC):
@@ -228,67 +209,9 @@ def odbc_braced(value: str) -> str:
     return "{" + value.replace("}", "}}") + "}"
 
 
-@dataclass(frozen=True)
-class WorkloadIdentity:
-    tenant_id: str
-    client_id: str
-    token_file_path: str
-
-
-def resolve_workload_identity(config: SqlServerWorkloadIdentityAuthentication) -> WorkloadIdentity:
-    """Checks the pod environment before any credential is built, so that a pod that is not set up for
-    workload identity fails with the missing variable and the Kubernetes fix, not a bare ValueError.
-    The YAML tenant_id and client_id win over AZURE_TENANT_ID and AZURE_CLIENT_ID. The token file is the pod's own
-    service account token, the same for every tenant, so it always comes from the environment."""
-    tenant_id = config.tenant_id or os.environ.get("AZURE_TENANT_ID")
-    token_file_path = os.environ.get("AZURE_FEDERATED_TOKEN_FILE")
-    client_id = config.client_id or os.environ.get("AZURE_CLIENT_ID")
-    missing = [
-        name
-        for name, value in [
-            ("AZURE_TENANT_ID (or tenant_id in the connection)", tenant_id),
-            ("AZURE_FEDERATED_TOKEN_FILE", token_file_path),
-            ("AZURE_CLIENT_ID (or client_id in the connection)", client_id),
-        ]
-        if not value
-    ]
-    if missing:
-        verb = "is" if len(missing) == 1 else "are"
-        # The token file can only come from the pod; the tenant and client ID can also come from the connection.
-        connection_hint = f" {CONNECTION_IDENTITY_HINT}" if not tenant_id or not client_id else ""
-        raise DataSourceConnectionException(
-            f"Workload identity federation is not set up for this pod: {', '.join(missing)} "
-            f"{verb} not set. {WORKLOAD_IDENTITY_SETUP_HINT}{connection_hint}"
-        )
-    return WorkloadIdentity(tenant_id=tenant_id, client_id=client_id, token_file_path=token_file_path)
-
-
 def acquire_workload_identity_token(config: SqlServerWorkloadIdentityAuthentication) -> str:
-    # Imported here so that azure.identity is only loaded by the variant that needs it.
-    from azure.core.exceptions import ClientAuthenticationError
-    from azure.identity import WorkloadIdentityCredential
-
-    # Construct WorkloadIdentityCredential explicitly, never DefaultAzureCredential, so a scan pod
-    # has no credential chain to fall through. AZURE_AUTHORITY_HOST still comes from the environment.
-    identity = resolve_workload_identity(config)
-    credential = WorkloadIdentityCredential(
-        tenant_id=identity.tenant_id,
-        client_id=identity.client_id,
-        token_file_path=identity.token_file_path,
-    )
-    try:
-        return credential.get_token(config.scope or AZURE_SQL_TOKEN_SCOPE).token
-    except ClientAuthenticationError as e:
-        # Entra's message carries the AADSTS code and description (wrong issuer, subject or audience on
-        # the federated credential, unknown client ID, ...); it never contains the assertion itself.
-        message = (
-            f"Entra ID rejected the workload identity token exchange for client ID '{identity.client_id}' "
-            f"in tenant '{identity.tenant_id}': {e.message}"
-        )
-        if AADSTS_APPLICATION_NOT_FOUND in (e.message or ""):
-            hint = CONFIGURED_TENANT_HINT if config.tenant_id else CROSS_TENANT_HINT
-            message = f"{message} {hint.format(tenant_id=identity.tenant_id)}"
-        raise DataSourceConnectionException(message) from e
+    identity = resolve_workload_identity(config.tenant_id, config.client_id)
+    return acquire_token(identity, config.scope or AZURE_SQL_TOKEN_SCOPE)
 
 
 class SqlServerDataSourceConnection(DataSourceConnection):
@@ -432,7 +355,8 @@ class SqlServerDataSourceConnection(DataSourceConnection):
         return conn_str
 
     def _get_pyodbc_attrs(self) -> dict[int, bytes] | None:
-        # Called once per _create_connection, so every connection opens with a fresh token.
+        # Called once per _create_connection, so every connection opens with a token that is valid for
+        # at least five more minutes; the same token is reused until then.
         if isinstance(self.connection_properties, SqlServerWorkloadIdentityAuthentication):
             token = acquire_workload_identity_token(self.connection_properties)
             return {SQL_COPT_SS_ACCESS_TOKEN: pack_access_token(token)}

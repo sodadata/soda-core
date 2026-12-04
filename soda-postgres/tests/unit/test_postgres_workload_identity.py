@@ -339,7 +339,30 @@ def test_missing_azure_identity_names_the_extra_to_install(pod_env, psycopg_conn
     psycopg_connect.assert_not_called()
 
 
-def test_each_connect_fetches_a_fresh_token(pod_env, credential_cls, psycopg_connect):
+def test_installed_azure_identity_that_fails_to_import_is_not_reported_as_missing(pod_env, psycopg_connect):
+    # azure-identity is installed, but one of its own dependencies is not importable.
+    broken = ModuleNotFoundError("No module named 'msal'", name="msal")
+    with patch("builtins.__import__", side_effect=_import_failing_for("azure.identity", broken)):
+        with pytest.raises(DataSourceConnectionException) as exc_info:
+            create_connection(infer(wif_connection()))
+    message = str(exc_info.value)
+    assert "could not be imported: ModuleNotFoundError: No module named 'msal'" in message
+    assert "which is not installed" not in message
+    psycopg_connect.assert_not_called()
+
+
+def _import_failing_for(module_name, error):
+    real_import = __import__
+
+    def fake_import(name, *args, **kwargs):
+        if name == module_name:
+            raise error
+        return real_import(name, *args, **kwargs)
+
+    return fake_import
+
+
+def test_each_connect_asks_for_a_token(pod_env, credential_cls, psycopg_connect):
     credential_cls.return_value.get_token.side_effect = [
         SimpleNamespace(token="token-1", expires_on=0),
         SimpleNamespace(token="token-2", expires_on=0),

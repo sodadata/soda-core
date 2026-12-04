@@ -9,6 +9,7 @@ from typing import Callable, ClassVar, Dict, Literal, Optional, Union
 
 import psycopg
 from pydantic import ConfigDict, Field, IPvAnyAddress, SecretStr, field_validator
+from soda_core.common.azure_workload_identity import VALID_TENANT_ID_CHARACTERS
 from soda_core.common.data_source_connection import (
     DataSourceConnection,
     memory_optimized_driver_settings,
@@ -24,7 +25,6 @@ from soda_postgres.common.data_sources.postgres_workload_identity import (
     AUTHENTICATION_WORKLOAD_IDENTITY,
     AZURE_POSTGRES_TOKEN_SCOPES,
     TLS_SSLMODES,
-    VALID_TENANT_ID_CHARACTERS,
     acquire_token,
     postgres_rejection,
     redact,
@@ -232,8 +232,9 @@ class PostgresDataSourceConnection(DataSourceConnection):
 
     @staticmethod
     def _create_workload_identity_connection(config: PostgresWorkloadIdentityAuthentication):
-        # Called for every new connection, so each one logs in with a fresh token. Postgres checks the token
-        # only at login, so an open session keeps working after the token expires.
+        # Called for every new connection, so each one logs in with a token that is valid for at least five more
+        # minutes; the same token is reused until then. Postgres checks the token only at login, so an open
+        # session keeps working after the token expires.
         token, identity = acquire_token(config)
         connection_kwargs = config.to_connection_kwargs()
         connection_kwargs["password"] = token

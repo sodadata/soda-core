@@ -60,10 +60,10 @@ class DatabricksDataSourceConnection(DataSourceConnection):
 
     @staticmethod
     def _connect_with_workload_identity(config: DatabricksAzureWorkloadIdentity, connection_kwargs: dict):
-        """Connects with an Entra token of the pod's managed identity. The pod environment is checked and the
-        credential is built here, before sql.connect, so a pod that is not set up fails with that diagnosis.
-        The token itself is only requested by the header factory, which the connector calls when it opens the
-        session and again shortly before each token expires."""
+        """Connects with an Entra token of the pod's managed identity. The pod environment is checked here,
+        before sql.connect, so a pod that is not set up fails with that diagnosis. The token itself is only
+        requested by the header factory, which the connector calls when it opens the session and again
+        whenever it wants a header."""
         from soda_databricks.common.data_sources.databricks_workload_identity import (
             build_workload_identity_header_factory,
             databricks_rejection,
