@@ -15,22 +15,16 @@ from pydantic import ValidationError
 from soda_core.common.data_source_impl import DataSourceImpl
 from soda_core.common.exceptions import DataSourceConnectionException
 from soda_core.common.yaml import DataSourceYamlSource
-from soda_databricks.common.data_sources import (
-    databricks_data_source_connection as conn_mod,
-)
+from soda_databricks.common.data_sources import databricks_data_source_connection as conn_mod
 from soda_databricks.common.data_sources import databricks_workload_identity as wif_mod
-from soda_databricks.common.data_sources.databricks_data_source_connection import (
-    DatabricksDataSourceConnection,
-)
+from soda_databricks.common.data_sources.databricks_data_source_connection import DatabricksDataSourceConnection
 from soda_databricks.model.data_source.databricks_connection_properties import (
     DatabricksAzureServicePrincipal,
     DatabricksAzureWorkloadIdentity,
     DatabricksOAuthM2M,
     DatabricksTokenAuth,
 )
-from soda_databricks.model.data_source.databricks_data_source import (
-    DatabricksDataSource,
-)
+from soda_databricks.model.data_source.databricks_data_source import DatabricksDataSource
 
 AZURE_DATABRICKS_SCOPE = "2ff814a6-3304-4ab8-85cb-cd0e6f879c1d/.default"
 POD_ENV = {
