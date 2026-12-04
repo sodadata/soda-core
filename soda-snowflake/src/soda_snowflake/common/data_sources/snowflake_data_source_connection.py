@@ -15,6 +15,7 @@ from soda_core.common.data_source_connection import (
     DataSourceConnection,
     memory_optimized_driver_settings,
     parse_session_timezone,
+    query_timeout_seconds,
 )
 from soda_core.common.logging_constants import soda_logger
 from soda_core.model.data_source.data_source import DataSourceBase
@@ -155,6 +156,26 @@ class SnowflakeDataSourceConnection(DataSourceConnection):
             **config.to_connection_kwargs(),
         )
 
+    def set_query_timeout(self, seconds: float) -> bool:
+        # https://docs.snowflake.com/en/sql-reference/parameters#statement-timeout-in-seconds
+        self.execute_update(f"ALTER SESSION SET STATEMENT_TIMEOUT_IN_SECONDS = {query_timeout_seconds(seconds)}")
+        return True
+
+    def _cancel_query(self, cursor, sql: str) -> bool:
+        # A Snowflake cursor has no cancel(). The connector cancels its own queries (on a timeout or an interrupt)
+        # by the request id it sent the query with, which it sets before the query starts; the query id (sfqid)
+        # that the public abort_query takes is only known once the query has returned.
+        # Both are private to the connector, so a connector without them cannot cancel rather than fails.
+        request_id = getattr(cursor, "_request_id", None)
+        cancel_query = getattr(self.connection, "_cancel_query", None)
+        if request_id is None or not callable(cancel_query):
+            return False
+        # the connector strips the SQL like this before sending it, and cancels with the same text
+        response = cancel_query(sql.strip(" \t\n\r"), request_id)
+        # The abort-request answers with a success flag, false when Snowflake found no running query with that
+        # request id and SQL text. Anything else is not taken as a cancel.
+        return isinstance(response, dict) and bool(response.get("success"))
+
     def _fetch_session_timezone(self) -> tzinfo:
         with self.connection.cursor() as cursor:
             cursor.execute("SHOW PARAMETERS LIKE 'TIMEZONE' IN SESSION")
@@ -207,7 +228,7 @@ class SnowflakeDataSourceConnection(DataSourceConnection):
         try:
             if log_query:
                 logger.debug(f"SQL query one-by-one (one result batch at a time, no read-ahead):\n{sql}")
-            cursor.execute(sql)
+            self._start_running_query(cursor, sql)
             description: tuple[tuple] = cursor.description
             rows: Iterator[tuple] = self._iterate_rows_one_batch_at_a_time(cursor)
             rows_processed: int = 0
@@ -219,6 +240,7 @@ class SnowflakeDataSourceConnection(DataSourceConnection):
                 rows_processed += 1
                 row_callback(row, description)
         finally:
+            self._end_running_query(cursor)
             cursor.close()
         return description
 

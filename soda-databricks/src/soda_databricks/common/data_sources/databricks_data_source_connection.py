@@ -4,7 +4,7 @@ import logging
 from datetime import timezone, tzinfo
 
 from databricks import sql
-from soda_core.common.data_source_connection import DataSourceConnection, parse_session_timezone
+from soda_core.common.data_source_connection import DataSourceConnection, parse_session_timezone, query_timeout_seconds
 from soda_core.common.logging_constants import soda_logger
 from soda_core.model.data_source.data_source_connection_properties import DataSourceConnectionProperties
 from soda_databricks.model.data_source.databricks_connection_properties import (
@@ -135,6 +135,12 @@ class DatabricksDataSourceConnection(DataSourceConnection):
         # obtain the header factory, then invokes that per request. So credentials_provider must
         # be a zero-arg callable that RETURNS the SDK header factory, not the factory itself.
         return lambda: header_factory
+
+    def set_query_timeout(self, seconds: float) -> bool:
+        # https://docs.databricks.com/aws/en/sql/language-manual/parameters/statement_timeout: seconds. Honoured by
+        # SQL warehouses; on a cluster it is set but not enforced, and cancel_running_query still applies.
+        self.execute_update(f"SET STATEMENT_TIMEOUT = {query_timeout_seconds(seconds)}")
+        return True
 
     def _fetch_session_timezone(self) -> tzinfo:
         with self.connection.cursor() as cursor:
