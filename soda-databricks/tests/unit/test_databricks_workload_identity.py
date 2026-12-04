@@ -4,6 +4,7 @@ No live database and no Entra: WorkloadIdentityCredential and sql.connect are mo
 """
 
 import logging
+import time
 from types import SimpleNamespace
 from unittest.mock import MagicMock, patch
 
@@ -14,16 +15,22 @@ from pydantic import ValidationError
 from soda_core.common.data_source_impl import DataSourceImpl
 from soda_core.common.exceptions import DataSourceConnectionException
 from soda_core.common.yaml import DataSourceYamlSource
-from soda_databricks.common.data_sources import databricks_data_source_connection as conn_mod
+from soda_databricks.common.data_sources import (
+    databricks_data_source_connection as conn_mod,
+)
 from soda_databricks.common.data_sources import databricks_workload_identity as wif_mod
-from soda_databricks.common.data_sources.databricks_data_source_connection import DatabricksDataSourceConnection
+from soda_databricks.common.data_sources.databricks_data_source_connection import (
+    DatabricksDataSourceConnection,
+)
 from soda_databricks.model.data_source.databricks_connection_properties import (
     DatabricksAzureServicePrincipal,
     DatabricksAzureWorkloadIdentity,
     DatabricksOAuthM2M,
     DatabricksTokenAuth,
 )
-from soda_databricks.model.data_source.databricks_data_source import DatabricksDataSource
+from soda_databricks.model.data_source.databricks_data_source import (
+    DatabricksDataSource,
+)
 
 AZURE_DATABRICKS_SCOPE = "2ff814a6-3304-4ab8-85cb-cd0e6f879c1d/.default"
 POD_ENV = {
@@ -35,7 +42,9 @@ TOKEN = "eyJ0eXAiOiJKV1QiLCJhbGciOiJSUzI1NiJ9.secret-access-token"
 
 
 def infer(connection: dict):
-    return DatabricksDataSource(name="test", type="databricks", connection=connection).connection_properties
+    return DatabricksDataSource(
+        name="test", type="databricks", connection=connection
+    ).connection_properties
 
 
 def wif_connection(**extra) -> dict:
@@ -65,16 +74,21 @@ def pod_env(monkeypatch):
 def credential_cls():
     """WorkloadIdentityCredential mocked; DefaultAzureCredential made to fail if anything constructs it."""
     with patch("azure.identity.WorkloadIdentityCredential") as cls, patch(
-        "azure.identity.DefaultAzureCredential", side_effect=AssertionError("DefaultAzureCredential must not be used")
+        "azure.identity.DefaultAzureCredential",
+        side_effect=AssertionError("DefaultAzureCredential must not be used"),
     ) as default_cls:
-        cls.return_value.get_token.return_value = SimpleNamespace(token=TOKEN, expires_on=0)
+        cls.return_value.get_token.return_value = SimpleNamespace(
+            token=TOKEN, expires_on=0
+        )
         cls.default_cls = default_cls
         yield cls
 
 
 def connect(props, connect_side_effect=None):
     """Runs _create_connection with sql.connect mocked; returns the kwargs sql.connect was called with."""
-    with patch.object(conn_mod.sql, "connect", side_effect=connect_side_effect) as mock_connect:
+    with patch.object(
+        conn_mod.sql, "connect", side_effect=connect_side_effect
+    ) as mock_connect:
         _make_connection()._create_connection(props)
     return mock_connect.call_args.kwargs
 
@@ -84,7 +98,12 @@ def connect(props, connect_side_effect=None):
 
 @pytest.mark.parametrize(
     "extra",
-    [{}, {"client_id": "yaml-client"}, {"tenant_id": "yaml-tenant"}, {"client_id": "c", "tenant_id": "t"}],
+    [
+        {},
+        {"client_id": "yaml-client"},
+        {"tenant_id": "yaml-tenant"},
+        {"client_id": "c", "tenant_id": "t"},
+    ],
 )
 def test_parses_with_and_without_client_and_tenant_id(extra):
     props = infer(wif_connection(**extra))
@@ -101,14 +120,19 @@ def test_parses_with_and_without_client_and_tenant_id(extra):
         {"client_secret": "m2m-s3cr3t-value"},
     ],
 )
-def test_leftover_credential_keys_do_not_replace_the_workload_identity(pod_env, credential_cls, leftover):
+def test_leftover_credential_keys_do_not_replace_the_workload_identity(
+    pod_env, credential_cls, leftover
+):
     """Unknown keys are kept and passed to the connector, as in every other mode. A leftover credential does not
-    change how the scan authenticates: the connector uses credentials_provider before any other auth argument."""
+    change how the scan authenticates: the connector uses credentials_provider before any other auth argument.
+    """
     props = infer(wif_connection(**leftover))
     assert isinstance(props, DatabricksAzureWorkloadIdentity)
 
     called_kwargs = connect(props)
-    assert called_kwargs["credentials_provider"]()() == {"Authorization": f"Bearer {TOKEN}"}
+    assert called_kwargs["credentials_provider"]()() == {
+        "Authorization": f"Bearer {TOKEN}"
+    }
 
 
 @pytest.mark.parametrize("tenant_id", [None, "", "  "])
@@ -148,7 +172,10 @@ def test_tenant_id_with_invalid_characters_is_rejected():
 
 def test_malformed_tenant_id_is_kept_out_of_data_source_errors():
     secret = "client~secret~pasted~into~tenant_id"
-    with pytest.raises(ValidationError, match="tenant_id on the connection is not a valid Entra tenant ID") as exc_info:
+    with pytest.raises(
+        ValidationError,
+        match="tenant_id on the connection is not a valid Entra tenant ID",
+    ) as exc_info:
         infer(wif_connection(tenant_id=secret))
     assert secret not in str(exc_info.value)
 
@@ -157,7 +184,14 @@ def test_other_modes_still_parse():
     base = {"host": "adb-123.azuredatabricks.net", "http_path": "/x"}
     assert isinstance(infer({**base, "access_token": "dapi"}), DatabricksTokenAuth)
     assert isinstance(
-        infer({**base, "auth_type": "databricks-oauth-m2m", "client_id": "c", "client_secret": "s"}),
+        infer(
+            {
+                **base,
+                "auth_type": "databricks-oauth-m2m",
+                "client_id": "c",
+                "client_secret": "s",
+            }
+        ),
         DatabricksOAuthM2M,
     )
     assert isinstance(
@@ -175,7 +209,9 @@ def test_other_modes_still_parse():
 
 
 def test_connector_options_pass_through_as_extras():
-    kwargs = infer(wif_connection(use_cloud_fetch=False, _socket_timeout=120)).to_connection_kwargs()
+    kwargs = infer(
+        wif_connection(use_cloud_fetch=False, _socket_timeout=120)
+    ).to_connection_kwargs()
     assert kwargs["use_cloud_fetch"] is False
     assert kwargs["_socket_timeout"] == 120
     assert "use_cloud_fetch" not in infer(wif_connection()).to_connection_kwargs()
@@ -193,7 +229,9 @@ def test_identity_fields_are_not_connection_kwargs():
 # --------------------------------------------------------------------------- connecting
 
 
-def test_connect_passes_credentials_provider_and_no_credential_kwargs(pod_env, credential_cls):
+def test_connect_passes_credentials_provider_and_no_credential_kwargs(
+    pod_env, credential_cls
+):
     called_kwargs = connect(infer(wif_connection(client_id="c", tenant_id="t")))
 
     assert set(called_kwargs) == {
@@ -208,7 +246,7 @@ def test_connect_passes_credentials_provider_and_no_credential_kwargs(pod_env, c
 
 
 def test_credential_uses_pod_environment_by_default(pod_env, credential_cls):
-    connect(infer(wif_connection()))
+    connect(infer(wif_connection()))["credentials_provider"]()()
 
     credential_cls.assert_called_once_with(
         tenant_id="pod-tenant",
@@ -219,7 +257,9 @@ def test_credential_uses_pod_environment_by_default(pod_env, credential_cls):
 
 
 def test_yaml_client_and_tenant_id_override_pod_environment(pod_env, credential_cls):
-    connect(infer(wif_connection(client_id="yaml-client", tenant_id="yaml-tenant")))
+    connect(infer(wif_connection(client_id="yaml-client", tenant_id="yaml-tenant")))[
+        "credentials_provider"
+    ]()()
 
     credential_cls.assert_called_once_with(
         tenant_id="yaml-tenant",
@@ -232,14 +272,18 @@ def test_yaml_client_and_tenant_id_override_pod_environment(pod_env, credential_
 def test_yaml_ids_make_pod_ids_unnecessary(pod_env, credential_cls):
     pod_env.delenv("AZURE_TENANT_ID")
     pod_env.delenv("AZURE_CLIENT_ID")
-    connect(infer(wif_connection(client_id="yaml-client", tenant_id="yaml-tenant")))
+    connect(infer(wif_connection(client_id="yaml-client", tenant_id="yaml-tenant")))[
+        "credentials_provider"
+    ]()()
     credential_cls.assert_called_once()
 
 
-def test_each_header_factory_call_asks_the_credential_with_the_databricks_scope_only(pod_env, credential_cls):
-    """The connector calls the header factory when it opens the session and again shortly before the cached
-    token expires; each call must go back to the credential (which caches and refreshes), so a token that
-    expires mid-scan is replaced."""
+def test_each_header_factory_call_asks_for_a_token_with_the_databricks_scope_only(
+    pod_env, credential_cls
+):
+    """The connector calls the header factory when it opens the session and again whenever it wants a header;
+    each call must ask for a token rather than reuse the one from connect time, so a token that expires
+    mid-scan is replaced."""
     credential_cls.return_value.get_token.side_effect = [
         SimpleNamespace(token="first-token", expires_on=1),
         SimpleNamespace(token="refreshed-token", expires_on=2),
@@ -247,14 +291,38 @@ def test_each_header_factory_call_asks_the_credential_with_the_databricks_scope_
     called_kwargs = connect(infer(wif_connection()))
     header_factory = called_kwargs["credentials_provider"]()
 
-    assert credential_cls.return_value.get_token.call_count == 0  # no token fetched once at connect time
+    assert (
+        credential_cls.return_value.get_token.call_count == 0
+    )  # no token fetched once at connect time
     assert header_factory() == {"Authorization": "Bearer first-token"}
     assert header_factory() == {"Authorization": "Bearer refreshed-token"}
     assert [c.args for c in credential_cls.return_value.get_token.call_args_list] == [
         (AZURE_DATABRICKS_SCOPE,),
         (AZURE_DATABRICKS_SCOPE,),
     ]
-    assert all(not c.kwargs for c in credential_cls.return_value.get_token.call_args_list)
+    assert all(
+        not c.kwargs for c in credential_cls.return_value.get_token.call_args_list
+    )
+
+
+def test_a_connector_that_asks_for_a_header_on_every_request_reaches_entra_once(
+    pod_env, credential_cls, monkeypatch
+):
+    """The connector version is the customer's choice, and not every version caches the header itself."""
+    from soda_core.common import azure_workload_identity
+
+    monkeypatch.setattr(azure_workload_identity, "_token_cache", {})
+    credential_cls.return_value.get_token.return_value = SimpleNamespace(
+        token=TOKEN, expires_on=int(time.time()) + 3600
+    )
+    header_factory = connect(infer(wif_connection()))["credentials_provider"]()
+
+    assert [header_factory() for _ in range(5)] == [
+        {"Authorization": f"Bearer {TOKEN}"}
+    ] * 5
+    credential_cls.return_value.get_token.assert_called_once_with(
+        AZURE_DATABRICKS_SCOPE
+    )
 
 
 # --------------------------------------------------------------------------- diagnostics
@@ -263,12 +331,20 @@ def test_each_header_factory_call_asks_the_credential_with_the_databricks_scope_
 @pytest.mark.parametrize(
     "missing, expected",
     [
-        ("AZURE_TENANT_ID", "AZURE_TENANT_ID (or tenant_id in the connection) is not set"),
-        ("AZURE_CLIENT_ID", "AZURE_CLIENT_ID (or client_id in the connection) is not set"),
+        (
+            "AZURE_TENANT_ID",
+            "AZURE_TENANT_ID (or tenant_id in the connection) is not set",
+        ),
+        (
+            "AZURE_CLIENT_ID",
+            "AZURE_CLIENT_ID (or client_id in the connection) is not set",
+        ),
         ("AZURE_FEDERATED_TOKEN_FILE", "AZURE_FEDERATED_TOKEN_FILE is not set"),
     ],
 )
-def test_missing_environment_is_named_with_pod_label_hint(pod_env, credential_cls, missing, expected):
+def test_missing_environment_is_named_with_pod_label_hint(
+    pod_env, credential_cls, missing, expected
+):
     pod_env.delenv(missing)
     with patch.object(conn_mod.sql, "connect") as mock_connect:
         with pytest.raises(DataSourceConnectionException) as exc_info:
@@ -294,7 +370,9 @@ def _connect_through_header_factory(props):
         try:
             header_factory()
         except Exception as e:
-            raise RequestError("Error during request to server", {"original-exception": str(e)}) from e
+            raise RequestError(
+                "Error during request to server", {"original-exception": str(e)}
+            ) from e
         return MagicMock()
 
     with patch.object(conn_mod.sql, "connect", side_effect=fake_connect):
@@ -326,11 +404,18 @@ def test_aadsts700016_hints_at_tenant_id(pod_env, credential_cls):
 
     message = str(exc_info.value)
     assert "AADSTS700016" in message
-    assert "If it lives in another Entra tenant, set tenant_id on the connection" in message
+    assert (
+        "If it lives in another Entra tenant, set tenant_id on the connection"
+        in message
+    )
 
 
-def test_aadsts700016_with_configured_tenant_points_at_the_connection(pod_env, credential_cls):
-    credential_cls.return_value.get_token.side_effect = _entra_error("AADSTS700016: Application not found.")
+def test_aadsts700016_with_configured_tenant_points_at_the_connection(
+    pod_env, credential_cls
+):
+    credential_cls.return_value.get_token.side_effect = _entra_error(
+        "AADSTS700016: Application not found."
+    )
     with pytest.raises(DataSourceConnectionException) as exc_info:
         _connect_through_header_factory(infer(wif_connection(tenant_id="bu-tenant")))
 
@@ -342,7 +427,9 @@ def test_aadsts700016_with_configured_tenant_points_at_the_connection(pod_env, c
     "failure, expected",
     [
         (
-            FileNotFoundError(2, "No such file or directory", POD_ENV["AZURE_FEDERATED_TOKEN_FILE"]),
+            FileNotFoundError(
+                2, "No such file or directory", POD_ENV["AZURE_FEDERATED_TOKEN_FILE"]
+            ),
             "FileNotFoundError: [Errno 2] No such file or directory",
         ),
         (
@@ -351,7 +438,9 @@ def test_aadsts700016_with_configured_tenant_points_at_the_connection(pod_env, c
         ),
     ],
 )
-def test_token_request_failures_other_than_entra_rejections_are_surfaced(pod_env, credential_cls, failure, expected):
+def test_token_request_failures_other_than_entra_rejections_are_surfaced(
+    pod_env, credential_cls, failure, expected
+):
     """An unreadable token file or an unreachable Entra endpoint must not end as the connector's bare
     'Error during request to server'."""
     credential_cls.return_value.get_token.side_effect = failure
@@ -368,11 +457,15 @@ def test_token_request_failures_other_than_entra_rejections_are_surfaced(pod_env
 
 
 @pytest.mark.parametrize("http_code", [401, 403])
-def test_databricks_rejecting_the_token_points_at_workspace_membership(pod_env, credential_cls, http_code):
+def test_databricks_rejecting_the_token_points_at_workspace_membership(
+    pod_env, credential_cls, http_code
+):
     rejected = RequestError("Error during request to server", {"http-code": http_code})
 
     with pytest.raises(DataSourceConnectionException) as exc_info:
-        connect(infer(wif_connection(client_id="uami-client")), connect_side_effect=rejected)
+        connect(
+            infer(wif_connection(client_id="uami-client")), connect_side_effect=rejected
+        )
 
     message = str(exc_info.value)
     assert f"HTTP {http_code}" in message
@@ -396,7 +489,9 @@ def test_the_three_failure_messages_differ(pod_env, credential_cls):
     messages.append(str(e1.value))
     pod_env.setenv("AZURE_FEDERATED_TOKEN_FILE", POD_ENV["AZURE_FEDERATED_TOKEN_FILE"])
 
-    credential_cls.return_value.get_token.side_effect = _entra_error("AADSTS70021: no match")
+    credential_cls.return_value.get_token.side_effect = _entra_error(
+        "AADSTS70021: no match"
+    )
     with pytest.raises(DataSourceConnectionException) as e2:
         _connect_through_header_factory(infer(wif_connection()))
     messages.append(str(e2.value))
@@ -404,7 +499,9 @@ def test_the_three_failure_messages_differ(pod_env, credential_cls):
     with pytest.raises(DataSourceConnectionException) as e3:
         connect(
             infer(wif_connection()),
-            connect_side_effect=RequestError("Error during request to server", {"http-code": 403}),
+            connect_side_effect=RequestError(
+                "Error during request to server", {"http-code": 403}
+            ),
         )
     messages.append(str(e3.value))
 

@@ -36,6 +36,8 @@ def parse(connection: dict) -> object:
 def credential_class(monkeypatch) -> MagicMock:
     credential_class = MagicMock(name="WorkloadIdentityCredential")
     credential_class.return_value.get_token.return_value.token = ACCESS_TOKEN_FIXTURE
+    # Already expired, so acquire_token does not hand it out again to a later connection or test.
+    credential_class.return_value.get_token.return_value.expires_on = 0
     monkeypatch.setattr(azure.identity, "WorkloadIdentityCredential", credential_class)
     return credential_class
 
@@ -227,7 +229,7 @@ def test_default_azure_credential_is_never_used(monkeypatch, credential_class, p
     default_credential_class.assert_not_called()
 
 
-def test_each_connection_gets_a_fresh_token(credential_class, pyodbc_connect) -> None:
+def test_each_connection_asks_for_a_token(credential_class, pyodbc_connect) -> None:
     config = parse({**CONNECTION, "authentication": "workloadidentity"})
 
     connection = SqlServerDataSourceConnection(name="ds", connection_properties=config)

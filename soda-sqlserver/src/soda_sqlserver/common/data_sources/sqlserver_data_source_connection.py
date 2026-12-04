@@ -355,7 +355,8 @@ class SqlServerDataSourceConnection(DataSourceConnection):
         return conn_str
 
     def _get_pyodbc_attrs(self) -> dict[int, bytes] | None:
-        # Called once per _create_connection, so every connection opens with a fresh token.
+        # Called once per _create_connection, so every connection opens with a token that is valid for
+        # at least five more minutes; the same token is reused until then.
         if isinstance(self.connection_properties, SqlServerWorkloadIdentityAuthentication):
             token = acquire_workload_identity_token(self.connection_properties)
             return {SQL_COPT_SS_ACCESS_TOKEN: pack_access_token(token)}
