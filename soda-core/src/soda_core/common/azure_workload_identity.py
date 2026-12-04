@@ -3,8 +3,8 @@
 
 The runner pod's projected Kubernetes service-account token is exchanged at Entra ID for an access token of a
 user-assigned managed identity, with ``azure.identity.WorkloadIdentityCredential``. This module resolves the
-identity from the connection and the pod environment, builds the credential, requests the token and turns each
-failure into a ``DataSourceConnectionException`` that names the fix.
+identity from the connection and the pod environment (``resolve_workload_identity``) and returns a token for it
+(``acquire_token``), turning each failure into a ``DataSourceConnectionException`` that names the fix.
 
 Each data source keeps what is its own: the scopes it allows, how the token reaches its driver, and the diagnosis
 of a login that the service refuses.
@@ -18,8 +18,10 @@ from __future__ import annotations
 import logging
 import os
 import string
+import threading
+import time
 from dataclasses import dataclass
-from typing import Optional
+from typing import Any, Optional
 
 from soda_core.common.exceptions import DataSourceConnectionException
 from soda_core.common.logging_constants import soda_logger
@@ -47,6 +49,8 @@ CONFIGURED_TENANT_HINT = (
 )
 # The characters azure.identity accepts in a tenant ID: a GUID or a domain name such as contoso.onmicrosoft.com.
 VALID_TENANT_ID_CHARACTERS = frozenset(string.ascii_letters + string.digits + "-.")
+# A token this close to its expiry is replaced rather than handed out again, the margin azure-identity uses too.
+TOKEN_REFRESH_MARGIN_SECONDS = 300
 
 
 @dataclass(frozen=True)
@@ -57,6 +61,11 @@ class WorkloadIdentity:
     # True when the tenant ID was set on the connection rather than taken from AZURE_TENANT_ID. It decides which
     # hint an "application not found" answer from Entra gets.
     tenant_id_configured: bool = False
+
+
+# The access tokens acquire_token has handed out, by identity and scope.
+_token_cache: dict[tuple[WorkloadIdentity, str], Any] = {}
+_token_cache_lock = threading.Lock()
 
 
 def resolve_workload_identity(tenant_id: Optional[str], client_id: Optional[str]) -> WorkloadIdentity:
@@ -94,32 +103,42 @@ def resolve_workload_identity(tenant_id: Optional[str], client_id: Optional[str]
     )
 
 
-def build_credential(identity: WorkloadIdentity):
-    """Returns an ``azure.identity.WorkloadIdentityCredential`` for the identity. The caller closes it."""
+def acquire_token(identity: WorkloadIdentity, scope: str) -> str:
+    """Returns an Entra access token of the identity for the scope, valid for at least five more minutes.
+
+    Safe to call as often as a driver wants a token, for every request if need be: a token is kept for the
+    process and only requested again when it is within five minutes of expiring. A failed request is not kept."""
+    key = (identity, scope)
+    with _token_cache_lock:
+        cached = _token_cache.get(key)
+    if cached is not None and cached.expires_on - time.time() > TOKEN_REFRESH_MARGIN_SECONDS:
+        return cached.token
+    access_token = _request_token(identity, scope)
+    with _token_cache_lock:
+        _token_cache[key] = access_token
+    return access_token.token
+
+
+def _request_token(identity: WorkloadIdentity, scope: str):
+    """Exchanges the pod's service account token at Entra for an ``azure.core.credentials.AccessToken``."""
     # Imported here so that azure.identity is only loaded by the authentication that needs it.
-    from azure.identity import WorkloadIdentityCredential
-
-    # Construct WorkloadIdentityCredential explicitly, never DefaultAzureCredential, so a scan pod has no
-    # credential chain to fall through. AZURE_AUTHORITY_HOST still comes from the environment.
-    return WorkloadIdentityCredential(
-        tenant_id=identity.tenant_id,
-        client_id=identity.client_id,
-        token_file_path=identity.token_file_path,
-    )
-
-
-def request_token(credential, identity: WorkloadIdentity, scope: str) -> str:
-    """Asks the credential for an access token for the scope. For a credential that outlives one request;
-    azure-identity caches the token and renews it shortly before it expires."""
     from azure.core.exceptions import (
         ClientAuthenticationError,
         HttpResponseError,
         ServiceRequestError,
         ServiceResponseError,
     )
+    from azure.identity import WorkloadIdentityCredential
 
+    # Construct WorkloadIdentityCredential explicitly, never DefaultAzureCredential, so a scan pod has no
+    # credential chain to fall through. AZURE_AUTHORITY_HOST still comes from the environment.
+    credential = WorkloadIdentityCredential(
+        tenant_id=identity.tenant_id,
+        client_id=identity.client_id,
+        token_file_path=identity.token_file_path,
+    )
     try:
-        return credential.get_token(scope).token
+        return credential.get_token(scope)
     except ClientAuthenticationError as e:
         raise entra_rejection(e, identity) from e
     except (OSError, ServiceRequestError, ServiceResponseError, HttpResponseError) as e:
@@ -128,16 +147,9 @@ def request_token(credential, identity: WorkloadIdentity, scope: str) -> str:
         # error that is not an authentication answer, HttpResponseError). Anything else, such as a TypeError or
         # ValueError from a bad setting or a bug, is not a pod or network problem and is raised as it is.
         raise token_request_failure(e, identity) from e
-
-
-def acquire_token(identity: WorkloadIdentity, scope: str) -> str:
-    """Returns a fresh Entra access token of the identity for the scope."""
-    credential = build_credential(identity)
-    try:
-        return request_token(credential, identity, scope)
     finally:
-        # A credential is built for every call, so its HTTP transport is released here rather than left to the
-        # garbage collector. The token is a plain string and stays usable.
+        # A credential is built for every request, so its HTTP transport is released here rather than left to
+        # the garbage collector. The token stays usable.
         try:
             credential.close()
         except Exception as e:

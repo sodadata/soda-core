@@ -248,8 +248,9 @@ class PostgresDataSourceConnection(DataSourceConnection):
 
     @staticmethod
     def _create_workload_identity_connection(config: PostgresWorkloadIdentityAuthentication):
-        # Called for every new connection, so each one logs in with a fresh token. Postgres checks the token
-        # only at login, so an open session keeps working after the token expires.
+        # Called for every new connection, so each one logs in with a token that is valid for at least five more
+        # minutes; the same token is reused until then. Postgres checks the token only at login, so an open
+        # session keeps working after the token expires.
         token, identity = acquire_token(config)
         connection_kwargs = config.to_connection_kwargs()
         connection_kwargs["password"] = token

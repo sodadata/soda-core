@@ -395,7 +395,7 @@ def _import_failing_for(module_name, error):
     return fake_import
 
 
-def test_each_connect_fetches_a_fresh_token(pod_env, credential_cls, psycopg_connect):
+def test_each_connect_asks_for_a_token(pod_env, credential_cls, psycopg_connect):
     credential_cls.return_value.get_token.side_effect = [
         SimpleNamespace(token="token-1", expires_on=0),
         SimpleNamespace(token="token-2", expires_on=0),

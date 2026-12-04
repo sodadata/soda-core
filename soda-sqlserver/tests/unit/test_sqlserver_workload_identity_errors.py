@@ -70,6 +70,8 @@ def azure_environment(monkeypatch, tmp_path) -> None:
 def credential_class(monkeypatch) -> MagicMock:
     credential_class = MagicMock(name="WorkloadIdentityCredential")
     credential_class.return_value.get_token.return_value.token = ACCESS_TOKEN
+    # Already expired, so acquire_token does not hand it out again to a later connection or test.
+    credential_class.return_value.get_token.return_value.expires_on = 0
     monkeypatch.setattr(azure.identity, "WorkloadIdentityCredential", credential_class)
     return credential_class
 

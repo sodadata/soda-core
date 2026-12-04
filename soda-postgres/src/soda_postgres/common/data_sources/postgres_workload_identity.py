@@ -5,7 +5,7 @@ user-assigned managed identity, with ``azure.identity.WorkloadIdentityCredential
 accepts that access token as the password of a normal libpq login, for a role created with
 ``pgaadauth_create_principal``.
 
-The environment resolution, credential construction and Entra error mapping are shared with the other Azure data
+The environment resolution, token request and Entra error mapping are shared with the other Azure data
 sources in ``soda_core.common.azure_workload_identity``. This module keeps what is specific to Postgres: the scopes,
 the sslmode rule, the missing-extra error and the diagnosis of a refused login.
 """
@@ -51,7 +51,7 @@ AZURE_IDENTITY_BROKEN = (
 
 
 def acquire_token(config: PostgresWorkloadIdentityAuthentication) -> tuple[str, WorkloadIdentity]:
-    """Returns a fresh Entra access token for the configured scope, and the identity it was requested for."""
+    """Returns an Entra access token for the configured scope, and the identity it was requested for."""
     # azure-identity is an optional dependency (the azure extra), so its absence is reported first, with the fix.
     try:
         import azure.identity  # noqa: F401

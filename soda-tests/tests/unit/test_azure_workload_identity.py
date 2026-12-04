@@ -3,16 +3,16 @@ sources. What each of them does with the token is tested in its own package."""
 
 from __future__ import annotations
 
+import time
 from types import SimpleNamespace
-from unittest.mock import MagicMock, patch
+from unittest.mock import patch
 
 import pytest
+from soda_core.common import azure_workload_identity
 from soda_core.common.azure_workload_identity import (
     WorkloadIdentity,
     acquire_token,
-    build_credential,
     entra_rejection,
-    request_token,
     resolve_workload_identity,
     token_request_failure,
 )
@@ -37,6 +37,13 @@ def pod_env(monkeypatch):
     for name, value in POD_ENV.items():
         monkeypatch.setenv(name, value)
     return monkeypatch
+
+
+@pytest.fixture(autouse=True)
+def empty_token_cache():
+    azure_workload_identity._token_cache.clear()
+    yield
+    azure_workload_identity._token_cache.clear()
 
 
 @pytest.fixture
@@ -155,7 +162,7 @@ def test_token_request_failure_names_the_error_the_token_file_and_the_endpoint()
 
 
 def test_credential_is_an_explicit_workload_identity_credential(credential_cls):
-    assert build_credential(IDENTITY) is credential_cls.return_value
+    acquire_token(IDENTITY, SCOPE)
     credential_cls.assert_called_once_with(tenant_id="pod-tenant", client_id="pod-client", token_file_path=TOKEN_FILE)
 
 
@@ -218,9 +225,41 @@ def test_a_failing_close_does_not_hide_the_entra_rejection(credential_cls):
         acquire_token(IDENTITY, SCOPE)
 
 
-def test_request_token_leaves_the_credential_open():
-    pytest.importorskip("azure.identity")
-    credential = MagicMock()
-    credential.get_token.return_value = SimpleNamespace(token=TOKEN, expires_on=0)
-    assert request_token(credential, IDENTITY, SCOPE) == TOKEN
-    credential.close.assert_not_called()
+def _expiring_in(seconds: int, token: str = TOKEN) -> SimpleNamespace:
+    return SimpleNamespace(token=token, expires_on=int(time.time()) + seconds)
+
+
+def test_a_token_that_is_not_about_to_expire_is_handed_out_again_without_asking_entra(credential_cls):
+    credential_cls.return_value.get_token.side_effect = [_expiring_in(3600, "first"), _expiring_in(3600, "second")]
+    assert [acquire_token(IDENTITY, SCOPE) for _ in range(3)] == ["first", "first", "first"]
+    credential_cls.assert_called_once()
+    credential_cls.return_value.get_token.assert_called_once_with(SCOPE)
+
+
+def test_a_token_within_five_minutes_of_expiry_is_replaced(credential_cls):
+    credential_cls.return_value.get_token.side_effect = [_expiring_in(299, "expiring"), _expiring_in(3600, "renewed")]
+    assert [acquire_token(IDENTITY, SCOPE) for _ in range(3)] == ["expiring", "renewed", "renewed"]
+    assert credential_cls.return_value.get_token.call_count == 2
+
+
+def test_a_kept_token_is_only_for_its_own_identity_and_scope(credential_cls):
+    other_identity = WorkloadIdentity(tenant_id="pod-tenant", client_id="other-client", token_file_path=TOKEN_FILE)
+    other_scope = "https://ossrdbms-aad.database.windows.net/.default"
+    credential_cls.return_value.get_token.side_effect = [
+        _expiring_in(3600, "sql"),
+        _expiring_in(3600, "other-client"),
+        _expiring_in(3600, "postgres"),
+    ]
+    assert acquire_token(IDENTITY, SCOPE) == "sql"
+    assert acquire_token(other_identity, SCOPE) == "other-client"
+    assert acquire_token(IDENTITY, other_scope) == "postgres"
+    assert acquire_token(IDENTITY, SCOPE) == "sql"
+
+
+def test_a_failed_request_is_not_kept(credential_cls):
+    from azure.core.exceptions import ServiceRequestError
+
+    credential_cls.return_value.get_token.side_effect = [ServiceRequestError("no route"), _expiring_in(3600)]
+    with pytest.raises(DataSourceConnectionException):
+        acquire_token(IDENTITY, SCOPE)
+    assert acquire_token(IDENTITY, SCOPE) == TOKEN

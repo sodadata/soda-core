@@ -4,7 +4,7 @@ The runner pod's projected Kubernetes service-account token is exchanged at Entr
 token of a user-assigned managed identity, with ``azure.identity.WorkloadIdentityCredential``. The
 access token is handed to ``databricks-sql-connector`` through its ``credentials_provider``.
 
-The environment resolution, credential construction and Entra error mapping are shared with the other
+The environment resolution, token request and Entra error mapping are shared with the other
 Azure data sources in ``soda_core.common.azure_workload_identity``. This module keeps what is specific to
 Databricks: the scope, the header factory and the diagnosis of a refused request.
 """
@@ -13,12 +13,7 @@ from __future__ import annotations
 
 from typing import Dict, Optional
 
-from soda_core.common.azure_workload_identity import (
-    WorkloadIdentity,
-    build_credential,
-    request_token,
-    resolve_workload_identity,
-)
+from soda_core.common.azure_workload_identity import WorkloadIdentity, acquire_token, resolve_workload_identity
 from soda_core.common.exceptions import DataSourceConnectionException
 from soda_databricks.model.data_source.databricks_connection_properties import DatabricksAzureWorkloadIdentity
 
@@ -31,27 +26,27 @@ AZURE_DATABRICKS_TOKEN_SCOPE = "2ff814a6-3304-4ab8-85cb-cd0e6f879c1d/.default"
 class WorkloadIdentityHeaderFactory:
     """The header factory handed to databricks-sql-connector.
 
-    The connector does not call it for every request: databricks-sql-connector 4.x wraps it in a
-    ``TokenFederationProvider``, which caches the ``Authorization`` header until one minute before the
-    token's ``exp`` and only then calls the factory again. Each call asks the credential for a token rather
-    than reusing one fetched at connect time; azure-identity caches the access token and renews it within
-    five minutes of expiry, so a long scan keeps working after the first token expires. On each refresh the
-    connector also tries a token exchange at ``https://<host>/oidc/v1/token``; when that fails it logs
-    ``Token exchange failed, using external token`` and sends the Entra token as is.
+    Each call asks the shared module for a token rather than reusing one fetched at connect time, so a long
+    scan keeps working after the first token expires. How often the connector calls it depends on its
+    version, which the customer chooses: 4.x wraps the factory in a ``TokenFederationProvider`` that caches
+    the ``Authorization`` header until one minute before the token's ``exp``, other versions may call it for
+    every request. Either is fine, because ``acquire_token`` keeps the token and only goes back to Entra
+    when it is within five minutes of expiring. On each refresh a 4.x connector also tries a token exchange
+    at ``https://<host>/oidc/v1/token``; when that fails it logs ``Token exchange failed, using external
+    token`` and sends the Entra token as is.
 
     The connector wraps any exception raised from here in its own generic ``RequestError``, without chaining
     the original. Every failure is therefore kept on ``last_error`` as a ``DataSourceConnectionException``,
     so the connection layer can surface it as is.
     """
 
-    def __init__(self, credential, identity: WorkloadIdentity):
-        self._credential = credential
+    def __init__(self, identity: WorkloadIdentity):
         self.identity = identity
         self.last_error: Optional[DataSourceConnectionException] = None
 
     def __call__(self) -> Dict[str, str]:
         try:
-            token = request_token(self._credential, self.identity, AZURE_DATABRICKS_TOKEN_SCOPE)
+            token = acquire_token(self.identity, AZURE_DATABRICKS_TOKEN_SCOPE)
         except DataSourceConnectionException as e:
             self.last_error = e
             raise
@@ -60,8 +55,7 @@ class WorkloadIdentityHeaderFactory:
 
 
 def build_workload_identity_header_factory(config: DatabricksAzureWorkloadIdentity) -> WorkloadIdentityHeaderFactory:
-    identity = resolve_workload_identity(config.tenant_id, config.client_id)
-    return WorkloadIdentityHeaderFactory(build_credential(identity), identity)
+    return WorkloadIdentityHeaderFactory(resolve_workload_identity(config.tenant_id, config.client_id))
 
 
 def databricks_rejection(
