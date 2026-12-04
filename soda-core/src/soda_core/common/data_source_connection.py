@@ -567,6 +567,9 @@ class DataSourceConnection(ABC):
         in the instant before the driver has handed the query to the warehouse can be lost. One sent in the instant
         the query ends can, where the driver cancels through the connection rather than the cursor (psycopg,
         DuckDB), stop the next query on this connection instead.
+
+        On BigQuery, only queries started after ``set_query_timeout`` returned True can be cancelled: naming the job
+        that a cancel needs costs every query BigQuery's faster query path, so it is done only on request.
         """
         with _RUNNING_QUERY_LOCK:
             running_queries = self._running_queries

@@ -171,8 +171,10 @@ class SnowflakeDataSourceConnection(DataSourceConnection):
         if request_id is None or not callable(cancel_query):
             return False
         # the connector strips the SQL like this before sending it, and cancels with the same text
-        cancel_query(sql.strip(" \t\n\r"), request_id)
-        return True
+        response = cancel_query(sql.strip(" \t\n\r"), request_id)
+        # The abort-request answers with a success flag, false when Snowflake found no running query with that
+        # request id and SQL text. Anything else is not taken as a cancel.
+        return isinstance(response, dict) and bool(response.get("success"))
 
     def _fetch_session_timezone(self) -> tzinfo:
         with self.connection.cursor() as cursor:

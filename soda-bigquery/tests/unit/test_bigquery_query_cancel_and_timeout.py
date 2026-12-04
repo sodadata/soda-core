@@ -35,9 +35,23 @@ def test_set_query_timeout_sets_the_job_timeout_on_the_default_job_config():
     assert client.default_query_job_config.labels == {"team": "dq"}
 
 
+def test_without_a_query_timeout_queries_get_no_job_id_and_cannot_be_cancelled():
+    # a job id would make the DB-API cursor give up the faster query_and_wait path
+    client = FakeClient()
+    connection = connection_with(client)
+    cursor = RecordingCursor()
+
+    connection._start_running_query(cursor, "SELECT 1")
+
+    assert cursor.calls == [("SELECT 1", None)]
+    assert connection.cancel_running_query() is False
+    assert client.cancelled == []
+
+
 def test_a_running_query_is_cancelled_by_the_job_id_it_was_given():
     client = FakeClient()
     connection = connection_with(client)
+    assert connection.set_query_timeout(60) is True
     cursor = RecordingCursor()
 
     connection._start_running_query(cursor, "SELECT 1")
@@ -53,6 +67,7 @@ def test_a_running_query_is_cancelled_by_the_job_id_it_was_given():
 def test_a_cancel_never_reaches_the_job_of_another_cursor():
     client = FakeClient()
     connection = connection_with(client)
+    connection.set_query_timeout(60)
     ended, running = RecordingCursor(), RecordingCursor()
     connection._start_running_query(ended, "SELECT 1")
     connection._start_running_query(running, "SELECT 2")
@@ -67,4 +82,9 @@ def test_set_query_timeout_is_false_without_a_default_job_config():
     client = FakeClient()
     client.default_query_job_config = None
 
-    assert connection_with(client).set_query_timeout(60) is False
+    connection = connection_with(client)
+
+    assert connection.set_query_timeout(60) is False
+    cursor = RecordingCursor()
+    connection._start_running_query(cursor, "SELECT 1")
+    assert cursor.calls == [("SELECT 1", None)]

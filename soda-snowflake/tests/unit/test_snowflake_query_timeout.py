@@ -11,11 +11,13 @@ def test_set_query_timeout_sets_the_session_s_statement_timeout():
 
 
 class FakeSnowflakeConnection:
-    def __init__(self):
+    def __init__(self, success=True):
         self.cancels = []
+        self.success = success
 
     def _cancel_query(self, sql, request_id):
         self.cancels.append((sql, request_id))
+        return {"success": self.success}
 
 
 def test_a_running_query_is_cancelled_by_the_request_id_it_was_sent_with():
@@ -26,6 +28,24 @@ def test_a_running_query_is_cancelled_by_the_request_id_it_was_sent_with():
 
     assert connection.cancel_running_query() is True
     assert connection.connection.cancels == [("SELECT 1", "req-1")]
+
+
+def test_a_cancel_snowflake_did_not_find_a_running_query_for_is_not_reported_as_sent():
+    connection = SnowflakeDataSourceConnection.__new__(SnowflakeDataSourceConnection)
+    connection.connection = FakeSnowflakeConnection(success=False)
+    connection._track_running_query(type("Cursor", (), {"_request_id": "req-1"})(), "SELECT 1")
+
+    assert connection.cancel_running_query() is False
+    assert connection.connection.cancels == [("SELECT 1", "req-1")]
+
+
+def test_a_cancel_without_an_answer_from_the_connector_is_not_reported_as_sent():
+    connection = SnowflakeDataSourceConnection.__new__(SnowflakeDataSourceConnection)
+    connection.connection = FakeSnowflakeConnection()
+    connection.connection._cancel_query = lambda sql, request_id: None
+    connection._track_running_query(type("Cursor", (), {"_request_id": "req-1"})(), "SELECT 1")
+
+    assert connection.cancel_running_query() is False
 
 
 def test_a_cursor_that_has_not_sent_its_query_yet_cannot_be_cancelled():

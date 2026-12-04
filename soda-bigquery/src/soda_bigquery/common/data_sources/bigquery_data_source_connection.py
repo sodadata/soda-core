@@ -83,6 +83,11 @@ class BigQueryDataSource(DataSourceBase, ABC):
 
 
 class BigQueryDataSourceConnection(DataSourceConnection):
+    # Set by set_query_timeout. Only then are queries given a job id that _cancel_query can cancel them by: with a
+    # job id, the DB-API cursor runs client.query(...).result() instead of the faster client.query_and_wait, so a
+    # connection that never asked for a timeout or a cancel keeps the fast path.
+    _name_query_jobs: bool = False
+
     def __init__(self, name: str, connection_properties: DataSourceConnectionProperties):
         super().__init__(name, connection_properties)
 
@@ -172,11 +177,17 @@ class BigQueryDataSourceConnection(DataSourceConnection):
             # no default job config, or a google-cloud-bigquery from before it had job_timeout_ms
             return False
         job_config.job_timeout_ms = query_timeout_milliseconds(seconds)
+        self._name_query_jobs = True
         return True
 
     def _cursor_execute(self, cursor, sql: str) -> None:
         # The DB-API cursor neither cancels nor exposes its job while it runs; naming the job lets
         # _cancel_query cancel it by id. Kept on the cursor, so a cancel never reaches another cursor's job.
+        # Only on a connection that called set_query_timeout: see _name_query_jobs. Without a job id,
+        # _cancel_query cannot cancel and returns False.
+        if not self._name_query_jobs:
+            cursor.execute(sql)
+            return
         job_id = f"soda_{uuid.uuid4().hex}"
         cursor._soda_job_id = job_id
         cursor.execute(sql, job_id=job_id)

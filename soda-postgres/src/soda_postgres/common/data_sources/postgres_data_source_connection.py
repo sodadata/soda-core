@@ -115,6 +115,10 @@ class PostgresDataSourceConnection(DataSourceConnection):
     def set_query_timeout(self, seconds: float) -> bool:
         # https://www.postgresql.org/docs/current/runtime-config-client.html#GUC-STATEMENT-TIMEOUT; an integer
         # without a unit is milliseconds. execute_update commits, so a later rollback does not undo the SET.
+        # The SET stays on the server session until it ends. Behind a pooler in transaction mode (PgBouncer
+        # pool_mode=transaction) that session is shared: the timeout leaks to other clients handed the same server
+        # connection, and our own later transactions may run on another one without it. There, use session pooling
+        # or a role-level statement_timeout (ALTER ROLE ... SET statement_timeout) instead.
         self.execute_update(f"SET statement_timeout = {query_timeout_milliseconds(seconds)}")
         return True
 
