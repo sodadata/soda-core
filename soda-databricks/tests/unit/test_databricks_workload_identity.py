@@ -405,6 +405,30 @@ def test_token_request_failures_other_than_entra_rejections_are_surfaced(pod_env
     assert "login.microsoftonline.com" in message
 
 
+def test_an_unexpected_token_request_failure_is_surfaced_unchanged(pod_env, credential_cls):
+    """A failure the shared module does not diagnose (a bug, a change in azure-identity) must reach the user as
+    it was raised, not as the connector's bare 'Error during request to server'."""
+    failure = TypeError("get_token() got an unexpected keyword argument")
+    credential_cls.return_value.get_token.side_effect = failure
+
+    with pytest.raises(TypeError) as exc_info:
+        _connect_through_header_factory(infer(wif_connection()))
+
+    assert exc_info.value is failure
+
+
+def test_a_token_request_that_succeeds_clears_the_previous_failure(pod_env, credential_cls):
+    header_factory = wif_mod.build_workload_identity_header_factory(infer(wif_connection()))
+    credential_cls.return_value.get_token.side_effect = TypeError("boom")
+    with pytest.raises(TypeError):
+        header_factory()
+    assert isinstance(header_factory.last_error, TypeError)
+
+    credential_cls.return_value.get_token.side_effect = None
+    assert header_factory() == {"Authorization": f"Bearer {TOKEN}"}
+    assert header_factory.last_error is None
+
+
 @pytest.mark.parametrize("http_code", [401, 403])
 def test_databricks_rejecting_the_token_points_at_workspace_membership(pod_env, credential_cls, http_code):
     rejected = RequestError("Error during request to server", {"http-code": http_code})

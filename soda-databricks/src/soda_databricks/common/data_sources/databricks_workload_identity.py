@@ -36,18 +36,19 @@ class WorkloadIdentityHeaderFactory:
     token`` and sends the Entra token as is.
 
     The connector wraps any exception raised from here in its own generic ``RequestError``, without chaining
-    the original. Every failure is therefore kept on ``last_error`` as a ``DataSourceConnectionException``,
-    so the connection layer can surface it as is.
+    the original. Whatever ``acquire_token`` raises is therefore kept on ``last_error``, so the connection
+    layer can surface it as is: a ``DataSourceConnectionException`` for the failures the shared module
+    diagnoses, and any other exception unchanged rather than lost behind the connector's message.
     """
 
     def __init__(self, identity: WorkloadIdentity):
         self.identity = identity
-        self.last_error: Optional[DataSourceConnectionException] = None
+        self.last_error: Optional[Exception] = None
 
     def __call__(self) -> Dict[str, str]:
         try:
             token = acquire_token(self.identity, AZURE_DATABRICKS_TOKEN_SCOPE)
-        except DataSourceConnectionException as e:
+        except Exception as e:
             self.last_error = e
             raise
         self.last_error = None

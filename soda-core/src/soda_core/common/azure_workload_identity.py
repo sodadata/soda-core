@@ -9,8 +9,9 @@ identity from the connection and the pod environment (``resolve_workload_identit
 Each data source keeps what is its own: the scopes it allows, how the token reaches its driver, and the diagnosis
 of a login that the service refuses.
 
-``azure-identity`` is a dependency of those data source packages, not of soda-core, so it is imported inside the
-functions that need it. A missing package surfaces as the ``ImportError`` of that import.
+``azure-identity`` is installed by those data source packages, not by soda-core: SQL Server and Databricks depend
+on it, Postgres has it in its optional ``azure`` extra. It is therefore imported inside the functions that need it,
+and a missing package surfaces as the ``ImportError`` of that import.
 """
 
 from __future__ import annotations
