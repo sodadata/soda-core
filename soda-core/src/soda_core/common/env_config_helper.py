@@ -15,9 +15,9 @@ _reported_telemetry_values: set[tuple[str, str]] = set()
 
 
 def _telemetry_switch(name: str, default: bool) -> bool:
-    """A telemetry variable as true or false. A value strtobool doesn't know turns the switch off, with one warning:
-    whoever sets a telemetry variable to something like 'disabled' most likely wants telemetry off, and a typo must
-    never stop Soda from running."""
+    """A telemetry variable as true or false. A value strtobool doesn't know reads as false, with one warning, and never
+    stops Soda from running. For SODA_CORE_TELEMETRY_ENABLED that turns telemetry off, which is what someone who writes
+    'disabled' most likely wants. For the debug and test modes it means sending as usual."""
     value = os.getenv(name)
     if value is None:
         return default
