@@ -1,8 +1,8 @@
-import string
 from abc import ABC
 from typing import Annotated, Any, ClassVar, Dict, Literal, Optional, Union
 
 from pydantic import Discriminator, Field, SecretStr, Tag, field_validator
+from soda_core.common.azure_workload_identity import VALID_TENANT_ID_CHARACTERS
 from soda_core.model.data_source.data_source_connection_properties import DataSourceConnectionProperties
 
 # Explicit auth_type discriminator values (Trino/Snowflake/BigQuery style). These literals
@@ -11,9 +11,6 @@ AUTH_TYPE_TOKEN = "personal-access-token"
 AUTH_TYPE_OAUTH_M2M = "databricks-oauth-m2m"
 AUTH_TYPE_AZURE_SP = "azure-service-principal"
 AUTH_TYPE_AZURE_WORKLOAD_IDENTITY = "azure-workload-identity"
-
-# The characters azure.identity accepts in a tenant ID: a GUID or a domain name such as contoso.onmicrosoft.com.
-VALID_TENANT_ID_CHARACTERS = frozenset(string.ascii_letters + string.digits + "-.")
 
 
 class DatabricksConnectionProperties(DataSourceConnectionProperties, ABC):
