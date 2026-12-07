@@ -123,3 +123,15 @@ def test_an_unreachable_collector_fails_the_export_quietly_at_exit(caplog, capfd
     assert [record for record in caplog.records if record.levelno >= logging.WARNING] == []
     assert "Could not send usage telemetry: ConnectionError" in caplog.text
     assert capfd.readouterr().err == ""
+
+
+def test_a_missing_ca_bundle_fails_the_export_quietly(monkeypatch, caplog):
+    # requests raises OSError for this, not one of its own exceptions.
+    monkeypatch.setenv("REQUESTS_CA_BUNDLE", "/no-such-folder/ca.pem")
+    exporter = SodaOTLPSpanExporter(endpoint="https://127.0.0.1:9/v1/traces", timeout=2)
+
+    with caplog.at_level(logging.DEBUG):
+        assert exporter.export([_span("soda_core.cli.cli.execute")]) == SpanExportResult.FAILURE
+
+    assert [record for record in caplog.records if record.levelno >= logging.WARNING] == []
+    assert "Could not send usage telemetry: OSError" in caplog.text

@@ -86,7 +86,8 @@ RUN pip install --no-cache-dir \
         "requests>=2.32.3,<2.34.0" \
         "pydantic>=2.11,<3.0" \
         "opentelemetry-api>=1.18.0,<2.0.0" \
-        "opentelemetry-exporter-otlp-proto-http>=1.18.0,<2.0.0" \
+        "opentelemetry-sdk>=1.18.0,<2.0.0" \
+        "opentelemetry-exporter-otlp-proto-common>=1.18.0,<2.0.0" \
         "tabulate[widechars]" \
         sqlglot \
         memray==1.18.0 \

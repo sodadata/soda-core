@@ -46,6 +46,7 @@ class SodaOTLPSpanExporter(SpanExporter):
         soda_spans = get_soda_spans(spans)
         if not soda_spans:
             return SpanExportResult.SUCCESS
+        # Any exception: requests raises OSError, not RequestException, for a missing REQUESTS_CA_BUNDLE file.
         try:
             response = self._session.post(
                 self._endpoint,
@@ -53,7 +54,7 @@ class SodaOTLPSpanExporter(SpanExporter):
                 headers={"Content-Type": "application/x-protobuf"},
                 timeout=self._timeout,
             )
-        except requests.RequestException as e:
+        except Exception as e:
             logger.debug(f"Could not send usage telemetry: {type(e).__name__}")
             return SpanExportResult.FAILURE
         if not response.ok:
