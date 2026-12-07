@@ -14,10 +14,10 @@ logger: logging.Logger = soda_logger
 _reported_telemetry_values: set[tuple[str, str]] = set()
 
 
-def _telemetry_switch(name: str, default: bool) -> bool:
-    """A telemetry variable as true or false. A value strtobool doesn't know reads as false, with one warning, and never
-    stops Soda from running. For SODA_CORE_TELEMETRY_ENABLED that turns telemetry off, which is what someone who writes
-    'disabled' most likely wants. For the debug and test modes it means sending as usual."""
+def _telemetry_switch(name: str, default: bool, unrecognised: bool) -> bool:
+    """A telemetry variable as true or false. A value strtobool doesn't know reads as ``unrecognised``, with one warning,
+    and never stops Soda from running. Each variable picks the reading that sends nothing to Soda: off for
+    SODA_CORE_TELEMETRY_ENABLED, on for the debug and test modes, which keep spans in the process."""
     value = os.getenv(name)
     if value is None:
         return default
@@ -26,8 +26,8 @@ def _telemetry_switch(name: str, default: bool) -> bool:
     except ValueError:
         if (name, value) not in _reported_telemetry_values:
             _reported_telemetry_values.add((name, value))
-            logger.warning(f"{name}={value!r} is not true or false. Soda reads it as false.")
-        return False
+            logger.warning(f"{name}={value!r} is not true or false. Soda reads it as {str(unrecognised).lower()}.")
+        return unrecognised
 
 
 class EnvConfigHelper:
@@ -58,15 +58,15 @@ class EnvConfigHelper:
 
     @property
     def soda_core_telemetry_enabled(self) -> bool:
-        return _telemetry_switch("SODA_CORE_TELEMETRY_ENABLED", default=True)
+        return _telemetry_switch("SODA_CORE_TELEMETRY_ENABLED", default=True, unrecognised=False)
 
     @property
     def soda_core_telemetry_local_debug_mode(self) -> bool:
-        return _telemetry_switch("SODA_CORE_TELEMETRY_LOCAL_DEBUG_MODE", default=False)
+        return _telemetry_switch("SODA_CORE_TELEMETRY_LOCAL_DEBUG_MODE", default=False, unrecognised=True)
 
     @property
     def soda_core_telemetry_test_mode(self) -> bool:
-        return _telemetry_switch("SODA_CORE_TELEMETRY_TEST_MODE", default=False)
+        return _telemetry_switch("SODA_CORE_TELEMETRY_TEST_MODE", default=False, unrecognised=True)
 
     @property
     def soda_instruction_id(self) -> str | None:

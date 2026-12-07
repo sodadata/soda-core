@@ -1,4 +1,4 @@
-"""The telemetry variables read any value without failing, and an unrecognised one turns its switch off."""
+"""The telemetry variables read any value without failing, and an unrecognised one sends nothing to Soda."""
 
 from __future__ import annotations
 
@@ -16,6 +16,12 @@ SWITCHES: dict[str, str] = {
     "SODA_CORE_TELEMETRY_LOCAL_DEBUG_MODE": "soda_core_telemetry_local_debug_mode",
     "SODA_CORE_TELEMETRY_TEST_MODE": "soda_core_telemetry_test_mode",
 }
+# Off for the opt-out, on for the modes that keep spans in the process.
+UNRECOGNISED_READS_AS: dict[str, bool] = {
+    "SODA_CORE_TELEMETRY_ENABLED": False,
+    "SODA_CORE_TELEMETRY_LOCAL_DEBUG_MODE": True,
+    "SODA_CORE_TELEMETRY_TEST_MODE": True,
+}
 
 
 @pytest.fixture(autouse=True)
@@ -25,15 +31,16 @@ def nothing_reported_yet(monkeypatch):
 
 @pytest.mark.parametrize("name", SWITCHES)
 @pytest.mark.parametrize("value", ["disabled", "nope", ""])
-def test_an_unrecognised_value_reads_as_false_with_one_warning(name, value, monkeypatch, caplog):
+def test_an_unrecognised_value_sends_nothing_with_one_warning(name, value, monkeypatch, caplog):
     monkeypatch.setenv(name, value)
+    expected = UNRECOGNISED_READS_AS[name]
 
     with caplog.at_level(logging.WARNING):
         reads = [getattr(EnvConfigHelper(), SWITCHES[name]) for _ in range(3)]
 
-    assert reads == [False, False, False]
+    assert reads == [expected] * 3
     assert [record.getMessage() for record in caplog.records if name in record.getMessage()] == [
-        f"{name}={value!r} is not true or false. Soda reads it as false."
+        f"{name}={value!r} is not true or false. Soda reads it as {str(expected).lower()}."
     ]
 
 
