@@ -89,6 +89,8 @@ def test_a_span_the_caller_has_open_is_neither_parent_nor_written_to(telemetry_s
 def test_the_cli_keeps_one_span_with_the_results(telemetry_spans, paths, monkeypatch):
     from soda_core.cli.cli import execute
 
+    # execute() would otherwise reset logging for every test that runs after this one.
+    monkeypatch.setattr("soda_core.cli.cli._configure_logging", lambda verbose: None)
     monkeypatch.setattr(
         sys, "argv", ["soda", "contract", "verify", "-c", paths["contract"], "-ds", paths["data_source"]]
     )
