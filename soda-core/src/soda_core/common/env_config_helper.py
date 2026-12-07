@@ -10,6 +10,25 @@ from soda_core.common.utils import strtobool
 
 logger: logging.Logger = soda_logger
 
+# The telemetry variables whose unrecognised value was already reported, so each is reported once per process.
+_reported_telemetry_values: set[tuple[str, str]] = set()
+
+
+def _telemetry_switch(name: str, default: bool) -> bool:
+    """A telemetry variable as true or false. A value strtobool doesn't know turns the switch off, with one warning:
+    whoever sets a telemetry variable to something like 'disabled' most likely wants telemetry off, and a typo must
+    never stop Soda from running."""
+    value = os.getenv(name)
+    if value is None:
+        return default
+    try:
+        return bool(strtobool(value))
+    except ValueError:
+        if (name, value) not in _reported_telemetry_values:
+            _reported_telemetry_values.add((name, value))
+            logger.warning(f"{name}={value!r} is not true or false. Soda reads it as false.")
+        return False
+
 
 class EnvConfigHelper:
     """
@@ -39,15 +58,15 @@ class EnvConfigHelper:
 
     @property
     def soda_core_telemetry_enabled(self) -> bool:
-        return strtobool(os.getenv("SODA_CORE_TELEMETRY_ENABLED", "true"))
+        return _telemetry_switch("SODA_CORE_TELEMETRY_ENABLED", default=True)
 
     @property
     def soda_core_telemetry_local_debug_mode(self) -> bool:
-        return strtobool(os.getenv("SODA_CORE_TELEMETRY_LOCAL_DEBUG_MODE", "false"))
+        return _telemetry_switch("SODA_CORE_TELEMETRY_LOCAL_DEBUG_MODE", default=False)
 
     @property
     def soda_core_telemetry_test_mode(self) -> bool:
-        return strtobool(os.getenv("SODA_CORE_TELEMETRY_TEST_MODE", "false"))
+        return _telemetry_switch("SODA_CORE_TELEMETRY_TEST_MODE", default=False)
 
     @property
     def soda_instruction_id(self) -> str | None:
