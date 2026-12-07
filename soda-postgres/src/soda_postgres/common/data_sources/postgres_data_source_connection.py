@@ -100,7 +100,8 @@ class PostgresWorkloadIdentityAuthentication(PostgresConnectionPropertiesBase):
     # Rejects leftover credential keys (password, password_file, client_secret, ...) instead of keeping them as
     # extras that would be passed to libpq. This also rejects the libpq pass-through keys that the password
     # variants accept as extras (connect_timeout, options, application_name, ...): only declared properties are
-    # supported here, so the connect timeout is set with connection_timeout.
+    # supported here, so the connect timeout is set with connection_timeout. prepare_threshold, a psycopg.connect
+    # keyword that the password variants also take as an extra, is declared below.
     model_config = ConfigDict(extra="forbid")
 
     # Required (no default) so that YAML without an authentication key never resolves to this variant.
@@ -119,6 +120,19 @@ class PostgresWorkloadIdentityAuthentication(PostgresConnectionPropertiesBase):
     # The access token is sent at login, so it must never travel over an unencrypted connection.
     sslmode: Literal["require", "verify-ca", "verify-full"] = Field(
         "require", description="SSL mode for the connection; at least require with workload identity"
+    )
+    # A psycopg.connect keyword, not a libpq one. psycopg keeps the value as it is given and compares it with a
+    # count on the first query, so a number written as a string (a resolved ${env.X}) is converted here and
+    # anything else is rejected, rather than failing with a TypeError in the middle of a scan.
+    prepare_threshold: Optional[int] = Field(
+        None,
+        description=(
+            "Number of times a query is executed before psycopg prepares it on the server; leave out for the "
+            "psycopg default (5). Set it to a number no query reaches, such as 2147483647, to never prepare, "
+            "which a pooler in transaction mode (PgBouncer, also the one built into Azure Database for "
+            "PostgreSQL) needs"
+        ),
+        ge=0,
     )
 
     # Consumed to request the token, never passed to psycopg.

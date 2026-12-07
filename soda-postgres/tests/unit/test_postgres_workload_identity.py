@@ -278,6 +278,39 @@ def test_connection_timeout_reaches_psycopg_as_connect_timeout(pod_env, credenti
     assert "connection_timeout" not in kwargs
 
 
+@pytest.mark.parametrize("prepare_threshold", [0, 5, 2147483647])
+def test_prepare_threshold_reaches_psycopg(pod_env, credential_cls, psycopg_connect, prepare_threshold):
+    # A psycopg.connect keyword, not a libpq conninfo key: 2147483647 (never prepare) is what a pooler in
+    # transaction mode needs, such as the PgBouncer built into Azure Database for PostgreSQL.
+    create_connection(infer(wif_connection(prepare_threshold=prepare_threshold)))
+    assert psycopg_connect.call_args.kwargs["prepare_threshold"] == prepare_threshold
+
+
+def test_prepare_threshold_left_out_is_not_passed_to_psycopg(pod_env, credential_cls, psycopg_connect):
+    # psycopg then uses its own default (5); passing None instead would disable prepared statements.
+    create_connection(infer(wif_connection()))
+    assert "prepare_threshold" not in psycopg_connect.call_args.kwargs
+
+
+def test_prepare_threshold_as_a_numeric_string_is_converted(pod_env, credential_cls, psycopg_connect):
+    # What a resolved ${env.X} gives. psycopg would keep the string and fail on the first query with a TypeError.
+    create_connection(infer(wif_connection(prepare_threshold="2147483647")))
+    prepare_threshold = psycopg_connect.call_args.kwargs["prepare_threshold"]
+    assert prepare_threshold == 2147483647
+    assert isinstance(prepare_threshold, int)
+
+
+@pytest.mark.parametrize("prepare_threshold", ["never", "", 2.5, -1])
+def test_prepare_threshold_that_is_not_a_non_negative_integer_is_rejected(prepare_threshold):
+    with pytest.raises(ValidationError, match="prepare_threshold"):
+        infer(wif_connection(prepare_threshold=prepare_threshold))
+
+
+def test_password_prepare_threshold_extra_still_passes_through(psycopg_connect):
+    create_connection(infer(password_connection(prepare_threshold=2147483647)))
+    assert psycopg_connect.call_args.kwargs["prepare_threshold"] == 2147483647
+
+
 @pytest.mark.parametrize("sslmode", ["require", "verify-full"])
 def test_generated_kwargs_are_accepted_by_the_libpq_conninfo_parser(pod_env, credential_cls, psycopg_connect, sslmode):
     # psycopg.connect is mocked, so the real parser is the only check that every key is one libpq knows.
