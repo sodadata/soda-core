@@ -463,7 +463,7 @@ def test_every_command_prints_the_help_and_usage_plain_argparse_prints():
 
 @pytest.mark.parametrize("argv", ONE_USE_OF_EACH_FLAG, ids=lambda argv: " ".join(argv))
 def test_one_use_of_each_flag_runs_the_command_with_what_plain_argparse_parses(argv):
-    """execute() sends vars(args) to telemetry and the handlers read the same args, so a command
+    """execute() hands the parsed args to telemetry and the handlers read the same args, so a command
     line without a repeat must reach the handler exactly as argparse alone parses it."""
     logs = Logs()
     parser, handler = _parser_with_a_mocked_command(argv[0], argv[1])
