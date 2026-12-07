@@ -1,4 +1,5 @@
-"""CLI telemetry sends which flags a command got and how many values each, never a value the user typed."""
+"""CLI telemetry sends which flags a command got, the values of switches, choices and numbers, and a count of values
+for every other flag, so no free text the user typed."""
 
 from __future__ import annotations
 
@@ -164,6 +165,8 @@ def _sent(telemetry_spans) -> str:
 def _soda(monkeypatch, *argv: str) -> None:
     from soda_core.cli.cli import execute
 
+    # execute() would otherwise reset logging for every test that runs after this one.
+    monkeypatch.setattr("soda_core.cli.cli._configure_logging", lambda verbose: None)
     monkeypatch.setattr(sys, "argv", ["soda", *argv])
     with pytest.raises(SystemExit):
         execute()
