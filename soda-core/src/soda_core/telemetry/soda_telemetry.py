@@ -1,23 +1,27 @@
 import platform
 import types
-from typing import TYPE_CHECKING, Any, Union
+from contextvars import ContextVar
+from typing import TYPE_CHECKING, Any, Optional, Union
 
-from opentelemetry import trace
 from opentelemetry.sdk.resources import Resource
 from opentelemetry.sdk.trace import TracerProvider
-from opentelemetry.sdk.trace.export import BatchSpanProcessor, SimpleSpanProcessor
+from opentelemetry.sdk.trace.export import BatchSpanProcessor
 from opentelemetry.semconv.resource import ResourceAttributes
+from opentelemetry.trace import Span, Tracer
 from soda_core.__version__ import SODA_CORE_VERSION
 from soda_core.common.data_source_impl import DataSourceImpl
 from soda_core.common.env_config_helper import EnvConfigHelper
 from soda_core.common.logging_constants import soda_logger
 from soda_core.contracts.contract_verification import ContractVerificationSessionResult
 from soda_core.contracts.impl.scope import count_scopes_and_checks
-from soda_core.telemetry.memory_span_exporter import MemorySpanExporter
 from soda_core.telemetry.soda_exporter import SodaConsoleSpanExporter, SodaOTLPSpanExporter
 
 if TYPE_CHECKING:
     from soda_core.contracts.impl.contract_yaml import ContractYaml
+
+# The Soda span of the command or API call in progress, set by soda_trace. Attributes go only there, never to a span
+# of the caller's own.
+current_soda_span: ContextVar[Optional[Span]] = ContextVar("current_soda_span", default=None)
 
 
 class SodaTelemetry:
@@ -34,65 +38,64 @@ class SodaTelemetry:
     def __new__(cls):
         if cls.__instance is None:
             cls.__instance = super().__new__(cls)
-            cls.__instance._initialize()
+            cls.__instance.__tracer = None
         return cls.__instance
 
-    def _initialize(self):
-        self.soda_config = EnvConfigHelper()
+    @property
+    def enabled(self) -> bool:
+        """Read on every call, so the opt-out applies whenever it is set."""
+        return EnvConfigHelper().soda_core_telemetry_enabled
 
-        self.__send = self.soda_config.soda_core_telemetry_enabled
+    @property
+    def tracer(self) -> Tracer:
+        """Soda's own tracer. Its provider is built on first use and never becomes the process-wide one: OpenTelemetry
+        allows one per process, and taking it would cut off a user's own tracing."""
+        if self.__tracer is None:
+            self.__tracer = self.__build_provider().get_tracer("soda_core")
+        return self.__tracer
 
-        if self.__send:
-            self.__provider = TracerProvider(
-                resource=Resource.create(
-                    {
-                        "os.architecture": platform.architecture(),
-                        "python.version": platform.python_version(),
-                        "python.implementation": platform.python_implementation(),
-                        ResourceAttributes.OS_TYPE: platform.system(),
-                        ResourceAttributes.OS_VERSION: platform.version(),
-                        "platform": platform.platform(),
-                        ResourceAttributes.SERVICE_VERSION: SODA_CORE_VERSION,
-                        ResourceAttributes.SERVICE_NAME: "soda",
-                        ResourceAttributes.SERVICE_NAMESPACE: "soda-core",
-                    }
-                )
+    def use_tracer_provider(self, provider: Optional[TracerProvider]) -> None:
+        """For tests: record Soda's spans with ``provider``. ``None`` goes back to the provider built on first use."""
+        self.__tracer = provider.get_tracer("soda_core") if provider else None
+
+    def __build_provider(self) -> TracerProvider:
+        soda_config = EnvConfigHelper()
+        provider = TracerProvider(
+            resource=Resource.create(
+                {
+                    "os.architecture": platform.architecture(),
+                    "python.version": platform.python_version(),
+                    "python.implementation": platform.python_implementation(),
+                    ResourceAttributes.OS_TYPE: platform.system(),
+                    ResourceAttributes.OS_VERSION: platform.version(),
+                    "platform": platform.platform(),
+                    ResourceAttributes.SERVICE_VERSION: SODA_CORE_VERSION,
+                    ResourceAttributes.SERVICE_NAME: "soda",
+                    ResourceAttributes.SERVICE_NAMESPACE: "soda-core",
+                }
             )
-            if self.soda_config.soda_core_telemetry_test_mode:
-                self.__setup_for_test()
-            else:
-                self.__setup()
-
-    def __setup(self):
-        """Set up Open Telemetry processors and exporters for normal use."""
-        local_debug_mode = self.soda_config.soda_core_telemetry_local_debug_mode
-
-        if local_debug_mode:
-            self.__provider.add_span_processor(BatchSpanProcessor(SodaConsoleSpanExporter()))
-
-        if not local_debug_mode:
+        )
+        # Test mode records spans and sends them nowhere, so our own CI runs stay out of the usage data.
+        if soda_config.soda_core_telemetry_test_mode:
+            return provider
+        if soda_config.soda_core_telemetry_local_debug_mode:
+            provider.add_span_processor(BatchSpanProcessor(SodaConsoleSpanExporter()))
+        else:
             otlp_exporter = SodaOTLPSpanExporter(endpoint=self.ENDPOINT, timeout=self.EXPORT_TIMEOUT_SECONDS)
-            otlp_processor = BatchSpanProcessor(otlp_exporter)
-            self.__provider.add_span_processor(otlp_processor)
-
-        trace.set_tracer_provider(self.__provider)
-
-    def __setup_for_test(self):
-        self.__provider.add_span_processor(SimpleSpanProcessor(MemorySpanExporter.get_instance()))
-
-        trace.set_tracer_provider(self.__provider)
+            provider.add_span_processor(BatchSpanProcessor(otlp_exporter))
+        return provider
 
     def set_attribute(self, key: str, value: Union[str, bool, int]) -> None:
-        """Set attribute value in the current span."""
-        if self.__send:
-            current_span = trace.get_current_span()
-            current_span.set_attribute(key, value)
+        """Set an attribute on the open Soda span. Does nothing when no Soda span is open."""
+        span = current_soda_span.get()
+        if span is not None:
+            span.set_attribute(key, value)
 
-    def set_attributes(self, values: dict[str, str]) -> None:
-        """Set attributes the current span."""
-        if self.__send:
-            current_span = trace.get_current_span()
-            current_span.set_attributes(values)
+    def set_attributes(self, values: dict[str, Any]) -> None:
+        """Set attributes on the open Soda span. Does nothing when no Soda span is open."""
+        span = current_soda_span.get()
+        if span is not None:
+            span.set_attributes(values)
 
     @staticmethod
     def get_datasource_hash(data_source: DataSourceImpl):
@@ -132,7 +135,7 @@ class SodaTelemetry:
         from a section of its own, such as ``reconciliation``, counts on verify and test but not here. Counts
         nothing when telemetry is off.
         """
-        if not self.__send:
+        if current_soda_span.get() is None:
             return
         scopes_count, scoped_checks_count, unscoped_checks_count = count_scopes_and_checks(contract_yamls)
         self.set_attributes(
