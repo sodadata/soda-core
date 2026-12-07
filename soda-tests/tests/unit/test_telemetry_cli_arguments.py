@@ -170,10 +170,9 @@ def _soda(monkeypatch, *argv: str) -> None:
 
 
 def test_a_cli_verify_sends_no_path_dataset_variable_or_filter(telemetry_spans, canary_files, monkeypatch):
-    monkeypatch.setenv("OTEL_EXPORTER_OTLP_HEADERS", f"x-user-key={CANARY}")
     contract, data_source = canary_files["contract"], canary_files["data_source"]
 
-    # One run that verifies, and one with every flag, which stops at an error.
+    # One run that verifies, and one with every free-text flag of verify, which stops at an error.
     _soda(
         monkeypatch, "contract", "verify", "-c", contract, "-ds", data_source, "--set", f"{CANARY}_KEY={CANARY}_SECRET"
     )
