@@ -1,10 +1,9 @@
 from collections.abc import Sequence
-from typing import Optional
 
-from opentelemetry.exporter.otlp.proto.http import Compression
-from opentelemetry.exporter.otlp.proto.http.trace_exporter import OTLPSpanExporter
+import requests
+from opentelemetry.exporter.otlp.proto.common.trace_encoder import encode_spans
 from opentelemetry.sdk.trace import ReadableSpan
-from opentelemetry.sdk.trace.export import ConsoleSpanExporter, SpanExportResult
+from opentelemetry.sdk.trace.export import ConsoleSpanExporter, SpanExporter, SpanExportResult
 from soda_core.common.logging_constants import soda_logger
 
 logger = soda_logger
@@ -30,27 +29,37 @@ class SodaConsoleSpanExporter(ConsoleSpanExporter):
         return super().export(get_soda_spans(spans))
 
 
-class SodaOTLPSpanExporter(OTLPSpanExporter):
-    """Soda version of OTLP exporter.
+class SodaOTLPSpanExporter(SpanExporter):
+    """Sends Soda's spans to Soda over OTLP/HTTP, once each, and drops every other span.
 
-    Does not export any non-soda spans for security and privacy reasons."""
+    Reads no ``OTEL_EXPORTER_OTLP_*`` variable. Those configure the user's own collector, and OpenTelemetry's
+    OTLPSpanExporter would send its headers, certificates and credential provider to Soda too. A failed export logs
+    one debug line: telemetry must never look like Soda failed.
+    """
 
-    def __init__(
-        self,
-        endpoint: Optional[str] = None,
-        certificate_file: Optional[str] = None,
-        headers: Optional[dict[str, str]] = None,
-        timeout: Optional[int] = None,
-        compression: Optional[Compression] = None,
-    ):
-        # By keyword: OTLPSpanExporter has client_key_file and client_certificate_file between certificate_file and headers.
-        super().__init__(
-            endpoint=endpoint,
-            certificate_file=certificate_file,
-            headers=headers,
-            timeout=timeout,
-            compression=compression,
-        )
+    def __init__(self, endpoint: str, timeout: float):
+        self._endpoint = endpoint
+        self._timeout = timeout
+        self._session = requests.Session()
 
     def export(self, spans: Sequence[ReadableSpan]) -> SpanExportResult:
-        return super().export(get_soda_spans(spans))
+        soda_spans = get_soda_spans(spans)
+        if not soda_spans:
+            return SpanExportResult.SUCCESS
+        try:
+            response = self._session.post(
+                self._endpoint,
+                data=encode_spans(soda_spans).SerializeToString(),
+                headers={"Content-Type": "application/x-protobuf"},
+                timeout=self._timeout,
+            )
+        except requests.RequestException as e:
+            logger.debug(f"Could not send usage telemetry: {type(e).__name__}")
+            return SpanExportResult.FAILURE
+        if not response.ok:
+            logger.debug(f"Could not send usage telemetry: HTTP {response.status_code}")
+            return SpanExportResult.FAILURE
+        return SpanExportResult.SUCCESS
+
+    def shutdown(self) -> None:
+        self._session.close()
