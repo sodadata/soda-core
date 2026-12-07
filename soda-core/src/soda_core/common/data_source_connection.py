@@ -2,8 +2,10 @@ from __future__ import annotations
 
 import contextlib
 import logging
+import math
 import os
 import re
+import threading
 from abc import ABC, abstractmethod
 from collections.abc import Iterator
 from datetime import datetime, timedelta, timezone, tzinfo
@@ -193,7 +195,32 @@ def parse_session_timezone(value: Optional[str]) -> tzinfo:
     raise ValueError(f"could not parse session timezone {text!r}")
 
 
+def query_timeout_milliseconds(seconds: float) -> int:
+    """``seconds`` as whole milliseconds, rounded up: warehouses read 0 as "no timeout"."""
+    return _positive_ceil(seconds * 1000, seconds)
+
+
+def query_timeout_seconds(seconds: float) -> int:
+    """``seconds`` as whole seconds, rounded up: warehouses read 0 as "no timeout"."""
+    return _positive_ceil(seconds, seconds)
+
+
+def _positive_ceil(value: float, seconds: float) -> int:
+    if not 0 < seconds < math.inf:
+        raise ValueError(f"A query timeout must be positive and finite, got {seconds!r}")
+    return max(1, math.ceil(value))
+
+
+# Guards DataSourceConnection._running_queries. Class-wide rather than per instance, so a subclass or test double that
+# skips __init__ still works; it is held only to swap a reference.
+_RUNNING_QUERY_LOCK = threading.Lock()
+
+
 class DataSourceConnection(ABC):
+    # The cursor and SQL of each query in flight, innermost last, read by cancel_running_query from another thread.
+    # More than one when a row callback, or the body of execute_query_iterate, runs a query of its own.
+    _running_queries: tuple[tuple[Any, str], ...] = ()
+
     MAX_CHARS_PER_STRING = int(os.environ.get("SODA_DEBUG_PRINT_VALUE_MAX_CHARS", 256))
     MAX_ROWS = int(os.environ.get("SODA_DEBUG_PRINT_RESULT_MAX_ROWS", 20))
     MAX_CHARS_PER_SQL = int(os.environ.get("SODA_DEBUG_PRINT_SQL_MAX_CHARS", 1024))
@@ -317,7 +344,7 @@ class DataSourceConnection(ABC):
                     f"SQL query fetchall in datasource {self.name} (first {self.MAX_CHARS_PER_SQL} chars): \n{self.truncate_sql(sql)}"
                 )
 
-            cursor.execute(sql)
+            self._start_running_query(cursor, sql)
             rows = cursor.fetchall()
             formatted_rows = self._format_rows(rows)
             truncated_rows = self.truncate_rows(formatted_rows)
@@ -345,6 +372,7 @@ class DataSourceConnection(ABC):
             )
             return QueryResult(rows=formatted_rows, columns=cursor.description)
         finally:
+            self._end_running_query(cursor)
             cursor.close()
 
     def _format_rows(self, rows: list[tuple]) -> list[tuple]:
@@ -382,13 +410,15 @@ class DataSourceConnection(ABC):
         try:
             if log_query:
                 logger.debug(f"SQL update (first {self.MAX_CHARS_PER_SQL} chars): \n{self.truncate_sql(sql)}")
+            self._track_running_query(cursor, sql)
             return self._cursor_execute_update_and_commit(cursor, sql)
 
         finally:
+            self._end_running_query(cursor)
             cursor.close()
 
     def _cursor_execute_update_and_commit(self, cursor: Any, sql: str) -> int:
-        cursor.execute(sql)
+        self._cursor_execute(cursor, sql)
         try:
             rowcount = cursor.rowcount
             rowcount = rowcount if isinstance(rowcount, int) and rowcount >= 0 else 0
@@ -413,7 +443,7 @@ class DataSourceConnection(ABC):
         try:
             if log_query:
                 logger.debug(f"SQL query fetch one-by-one:\n{sql}")
-            cursor.execute(sql)
+            self._start_running_query(cursor, sql)
 
             description: tuple[tuple] = cursor.description
 
@@ -426,6 +456,7 @@ class DataSourceConnection(ABC):
                 row = cursor.fetchone()
 
         finally:
+            self._end_running_query(cursor)
             cursor.close()
         return description
 
@@ -501,10 +532,73 @@ class DataSourceConnection(ABC):
         if log_query:
             logger.debug(f"SQL query iterate:\n{sql}")
         try:
-            cursor.execute(sql)
+            self._start_running_query(cursor, sql)
             yield QueryResultIterator(cursor, self._format_row)
         finally:
+            self._end_running_query(cursor)
             cursor.close()
+
+    def _start_running_query(self, cursor: Any, sql: str) -> None:
+        self._track_running_query(cursor, sql)
+        self._cursor_execute(cursor, sql)
+
+    def _cursor_execute(self, cursor: Any, sql: str) -> None:
+        """Sends ``sql`` on ``cursor``. Override to pass what the driver needs to cancel it later (BigQuery's job id)."""
+        cursor.execute(sql)
+
+    def _track_running_query(self, cursor: Any, sql: str) -> None:
+        with _RUNNING_QUERY_LOCK:
+            self._running_queries = (*self._running_queries, (cursor, sql))
+
+    def _end_running_query(self, cursor: Any) -> None:
+        with _RUNNING_QUERY_LOCK:
+            self._running_queries = tuple(running for running in self._running_queries if running[0] is not cursor)
+
+    def cancel_running_query(self) -> bool:
+        """Asks the warehouse to stop the query running on this connection. Safe to call from another thread while
+        ``execute_query``, ``execute_update``, ``execute_query_one_by_one``,
+        ``execute_query_one_by_one_prefer_streaming`` or ``execute_query_iterate`` blocks.
+
+        Returns True when a cancel was sent; the blocked call then raises the driver's error, typically once the
+        warehouse has stopped the query. False when no query is running or this data source cannot cancel one.
+        Errors from the driver's cancel call are raised.
+
+        Meant for a query that has been running a while, on a connection the caller is giving up on. A cancel sent
+        in the instant before the driver has handed the query to the warehouse can be lost. One sent in the instant
+        the query ends can, where the driver cancels through the connection rather than the cursor (psycopg,
+        DuckDB), stop the next query on this connection instead.
+
+        On BigQuery, only queries started after ``set_query_timeout`` returned True can be cancelled: naming the job
+        that a cancel needs costs every query BigQuery's faster query path, so it is done only on request.
+        """
+        with _RUNNING_QUERY_LOCK:
+            running_queries = self._running_queries
+        if not running_queries:
+            return False
+        cursor, sql = running_queries[-1]
+        return self._cancel_query(cursor, sql)
+
+    def _cancel_query(self, cursor: Any, sql: str) -> bool:
+        """Cancels the query ``sql`` that ``cursor`` is running. Override where the driver cancels another way.
+
+        The default covers drivers whose cursor has ``cancel()`` (pyodbc, trino, databricks-sql, pyathena) and,
+        failing that, drivers whose connection has it (psycopg, oracledb, hdbcli).
+        """
+        for target in (cursor, self.connection):
+            cancel = getattr(target, "cancel", None)
+            if callable(cancel):
+                cancel()
+                return True
+        return False
+
+    def set_query_timeout(self, seconds: float) -> bool:
+        """Has the warehouse end, by itself, any later query on this connection that runs longer than ``seconds``.
+
+        A session-level setting, so it holds even if the client goes away. Call it after opening the connection and
+        before the queries it should bound. Returns True when set, False when this data source has no such setting.
+        Base: False.
+        """
+        return False
 
     def commit(self) -> None:
         # noinspection PyUnresolvedReferences

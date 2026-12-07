@@ -8,7 +8,7 @@ from typing import Literal, Optional, Union
 import requests
 import trino
 from pydantic import BaseModel, Field, IPvAnyAddress, SecretStr
-from soda_core.common.data_source_connection import DataSourceConnection, parse_session_timezone
+from soda_core.common.data_source_connection import DataSourceConnection, parse_session_timezone, query_timeout_seconds
 from soda_core.common.logging_constants import soda_logger
 from soda_core.model.data_source.data_source import DataSourceBase
 from soda_core.model.data_source.data_source_connection_properties import DataSourceConnectionProperties
@@ -99,6 +99,12 @@ class TrinoDataSourceConnection(DataSourceConnection):
 
     def _format_row(self, row: tuple) -> tuple:
         return tuple(float(v) if isinstance(v, Decimal) else v for v in row)
+
+    def set_query_timeout(self, seconds: float) -> bool:
+        # https://trino.io/docs/current/admin/properties-query-management.html#query-max-execution-time; the
+        # client keeps the session property from the response and sends it with every later query
+        self.execute_update(f"SET SESSION query_max_execution_time = '{query_timeout_seconds(seconds)}s'")
+        return True
 
     def _fetch_session_timezone(self) -> tzinfo:
         with self.connection.cursor() as cursor:

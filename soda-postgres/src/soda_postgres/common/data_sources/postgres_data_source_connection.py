@@ -1,5 +1,6 @@
 from __future__ import annotations
 
+import contextlib
 import logging
 import uuid
 from abc import ABC
@@ -13,6 +14,7 @@ from soda_core.common.data_source_connection import (
     DataSourceConnection,
     memory_optimized_driver_settings,
     parse_session_timezone,
+    query_timeout_milliseconds,
 )
 from soda_core.common.data_source_results import QueryResult
 from soda_core.common.logging_constants import soda_logger
@@ -109,6 +111,16 @@ class PostgresDataSourceConnection(DataSourceConnection):
         connection_kwargs = config.to_connection_kwargs()
         connection = psycopg.connect(**connection_kwargs)
         return connection
+
+    def set_query_timeout(self, seconds: float) -> bool:
+        # https://www.postgresql.org/docs/current/runtime-config-client.html#GUC-STATEMENT-TIMEOUT; an integer
+        # without a unit is milliseconds. execute_update commits, so a later rollback does not undo the SET.
+        # The SET stays on the server session until it ends. Behind a pooler in transaction mode (PgBouncer
+        # pool_mode=transaction) that session is shared: the timeout leaks to other clients handed the same server
+        # connection, and our own later transactions may run on another one without it. There, use session pooling
+        # or a role-level statement_timeout (ALTER ROLE ... SET statement_timeout) instead.
+        self.execute_update(f"SET statement_timeout = {query_timeout_milliseconds(seconds)}")
+        return True
 
     def _fetch_session_timezone(self) -> tzinfo:
         with self.connection.cursor() as cursor:
@@ -251,8 +263,10 @@ class PostgresDataSourceConnection(DataSourceConnection):
             )
 
         try:
-            with self.connection.cursor(name=cursor_name, withhold=True) as cursor:
-                cursor.execute(sql)
+            with self.connection.cursor(name=cursor_name, withhold=True) as cursor, contextlib.ExitStack() as stack:
+                # tracked until the stream ends, so cancel_running_query reaches it
+                stack.callback(self._end_running_query, cursor)
+                self._start_running_query(cursor, sql)
                 description: tuple[tuple] = cursor.description
                 rows_processed: int = 0
                 batch_size: int = 1  # single probe row first, to size subsequent batches

@@ -9,7 +9,11 @@ import boto3
 import psycopg
 from pydantic import Field, IPvAnyAddress, SecretStr
 from soda_core.common.aws_credentials import AwsCredentials
-from soda_core.common.data_source_connection import DataSourceConnection, parse_session_timezone
+from soda_core.common.data_source_connection import (
+    DataSourceConnection,
+    parse_session_timezone,
+    query_timeout_milliseconds,
+)
 from soda_core.model.data_source.data_source import DataSourceBase
 from soda_core.model.data_source.data_source_connection_properties import DataSourceConnectionProperties
 
@@ -139,6 +143,11 @@ class RedshiftDataSourceConnection(DataSourceConnection):
         # Otherwise an `DEALLOCATE ALL` will be triggered, which is not supported.
         conn.prepare_threshold = None
         return conn
+
+    def set_query_timeout(self, seconds: float) -> bool:
+        # https://docs.aws.amazon.com/redshift/latest/dg/r_statement_timeout.html: milliseconds
+        self.execute_update(f"SET statement_timeout TO {query_timeout_milliseconds(seconds)}")
+        return True
 
     def _fetch_session_timezone(self) -> tzinfo:
         with self.connection.cursor() as cursor:
