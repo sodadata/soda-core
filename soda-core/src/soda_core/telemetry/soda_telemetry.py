@@ -1,4 +1,5 @@
 import platform
+import threading
 import types
 from contextvars import ContextVar
 from typing import TYPE_CHECKING, Any, Optional, Union
@@ -6,6 +7,7 @@ from typing import TYPE_CHECKING, Any, Optional, Union
 from opentelemetry.sdk.resources import Resource
 from opentelemetry.sdk.trace import TracerProvider
 from opentelemetry.sdk.trace.export import BatchSpanProcessor
+from opentelemetry.sdk.trace.sampling import ALWAYS_ON
 from opentelemetry.semconv.resource import ResourceAttributes
 from opentelemetry.trace import Span, Tracer
 from soda_core.__version__ import SODA_CORE_VERSION
@@ -39,6 +41,7 @@ class SodaTelemetry:
         if cls.__instance is None:
             cls.__instance = super().__new__(cls)
             cls.__instance.__tracer = None
+            cls.__instance.__tracer_lock = threading.Lock()
         return cls.__instance
 
     @property
@@ -51,7 +54,10 @@ class SodaTelemetry:
         """Soda's own tracer. Its provider is built on first use and never becomes the process-wide one: OpenTelemetry
         allows one per process, and taking it would cut off a user's own tracing."""
         if self.__tracer is None:
-            self.__tracer = self.__build_provider().get_tracer("soda_core")
+            # One provider even when the first traced calls run in parallel: each would start its own export thread.
+            with self.__tracer_lock:
+                if self.__tracer is None:
+                    self.__tracer = self.__build_provider().get_tracer("soda_core")
         return self.__tracer
 
     def use_tracer_provider(self, provider: Optional[TracerProvider]) -> None:
@@ -60,8 +66,11 @@ class SodaTelemetry:
 
     def __build_provider(self) -> TracerProvider:
         soda_config = EnvConfigHelper()
+        # Resource(), not Resource.create(), and an explicit sampler: OTEL_RESOURCE_ATTRIBUTES, the resource detectors
+        # and OTEL_TRACES_SAMPLER configure the user's own tracing, and must neither add to Soda's spans nor drop them.
         provider = TracerProvider(
-            resource=Resource.create(
+            sampler=ALWAYS_ON,
+            resource=Resource(
                 {
                     "os.architecture": platform.architecture(),
                     "python.version": platform.python_version(),
@@ -73,7 +82,7 @@ class SodaTelemetry:
                     ResourceAttributes.SERVICE_NAME: "soda",
                     ResourceAttributes.SERVICE_NAMESPACE: "soda-core",
                 }
-            )
+            ),
         )
         # Test mode records spans and sends them nowhere, so our own CI runs stay out of the usage data.
         if soda_config.soda_core_telemetry_test_mode:
