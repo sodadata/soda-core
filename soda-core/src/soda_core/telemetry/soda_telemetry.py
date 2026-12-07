@@ -112,7 +112,7 @@ class SodaTelemetry:
         return data_source.generate_safe_hash()
 
     def ingest_cli_arguments(self, parser: ArgumentParser, args: Namespace) -> None:
-        """Which flags the command got and how many values each, never a value the user typed."""
+        """Which flags the command got, with the value of switches, choices and numbers, and a count for the rest."""
         if current_soda_span.get() is None:
             return
         self.set_attributes(describe_cli_arguments(parser, args))
@@ -162,10 +162,10 @@ class SodaTelemetry:
 def describe_cli_arguments(parser: ArgumentParser, args: Namespace) -> dict[str, Any]:
     """The telemetry attributes of a parsed command line, read from the parser of the command that ran.
 
-    ``cli__<dest>`` is a subcommand's name, or a flag's value when Soda defines what it can be: a bool, an int typed
-    flag, or one of a flag's ``choices``. Every other flag sends only ``cli__<dest>__count``, how many values it got,
-    so a flag nobody classified sends no value. ``cli__flags`` names the flags given. Plugin commands, added to the
-    same parser tree, get the same treatment.
+    ``cli__<dest>`` is a subcommand's name, or a flag's value when it is a bool, an int typed flag, or one of a
+    flag's ``choices``. An int is sent as given, so a number the user typed, such as a request number, goes too. Every
+    other flag sends only ``cli__<dest>__count``, how many values it got, so no free text is sent. ``cli__flags`` names
+    the flags given. Plugin commands, added to the same parser tree, get the same treatment.
     """
     attributes: dict[str, Any] = {}
     flags: list[str] = []
