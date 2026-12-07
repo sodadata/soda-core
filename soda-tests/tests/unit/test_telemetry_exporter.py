@@ -88,6 +88,19 @@ def test_soda_spans_reach_the_endpoint_without_the_users_otlp_settings(collector
     assert exporter._session.verify is True and exporter._session.cert is None
 
 
+def test_no_netrc_credentials_are_sent(collector, monkeypatch, tmp_path):
+    netrc = tmp_path / "netrc"
+    netrc.write_text(f"machine 127.0.0.1 login {CANARY} password {CANARY}\ndefault login {CANARY} password {CANARY}\n")
+    netrc.chmod(0o600)
+    monkeypatch.setenv("NETRC", str(netrc))
+    exporter = SodaOTLPSpanExporter(endpoint=collector.endpoint, timeout=2)
+
+    assert exporter.export([_span("soda_core.cli.cli.execute")]) == SpanExportResult.SUCCESS
+
+    [request] = collector.requests
+    assert "Authorization" not in request["headers"]
+
+
 def test_spans_that_are_not_sodas_are_not_sent(collector):
     exporter = SodaOTLPSpanExporter(endpoint=collector.endpoint, timeout=2)
 

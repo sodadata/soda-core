@@ -32,7 +32,7 @@ class SodaConsoleSpanExporter(ConsoleSpanExporter):
 class SodaOTLPSpanExporter(SpanExporter):
     """Sends Soda's spans to Soda over OTLP/HTTP, once each, and drops every other span.
 
-    Reads no ``OTEL_EXPORTER_OTLP_*`` variable. Those configure the user's own collector, and OpenTelemetry's
+    Reads no ``OTEL_EXPORTER_OTLP_*`` variable and no netrc file. Those configure the user's own collector, and OpenTelemetry's
     OTLPSpanExporter would send its headers, certificates and credential provider to Soda too. A failed export logs
     one debug line: telemetry must never look like Soda failed.
     """
@@ -41,6 +41,9 @@ class SodaOTLPSpanExporter(SpanExporter):
         self._endpoint = endpoint
         self._timeout = timeout
         self._session = requests.Session()
+        # Any auth at all stops requests from reading ~/.netrc, whose default entry would otherwise go to Soda. Keeps
+        # trust_env, so the user's proxy and CA bundle still apply.
+        self._session.auth = lambda request: request
 
     def export(self, spans: Sequence[ReadableSpan]) -> SpanExportResult:
         soda_spans = get_soda_spans(spans)
