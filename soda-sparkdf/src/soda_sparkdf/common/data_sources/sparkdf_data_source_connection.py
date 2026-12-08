@@ -1,6 +1,6 @@
 import re
 from abc import ABC
-from typing import Any, Literal, Optional, Union
+from typing import Any, ClassVar, Literal, Optional, Tuple, Union
 
 from pydantic import Field, SecretStr, field_validator
 from soda_core.model.data_source.data_source import DataSourceBase
@@ -53,6 +53,8 @@ class SparkDataFrameRemoteSessionProperties(SparkDataFrameConnectionProperties):
     DataSourceImpls configured against the same workspace+cluster share one underlying
     session — which is what we want for between-source DWH against Databricks.
     """
+
+    fingerprint_fields: ClassVar[Tuple[str, ...]] = ("host",)
 
     host: str = Field(..., description="Workspace host (e.g. dbc-12345.cloud.databricks.com)")
     # SecretStr so the PAT renders as '**********' in repr/str — soda-core logs

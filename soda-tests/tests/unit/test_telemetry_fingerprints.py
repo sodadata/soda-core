@@ -42,6 +42,8 @@ EXPECTED_FINGERPRINT_FIELDS = {
     "RedshiftConnectionProperties": ("host", "port", "database"),
     "SnowflakeSharedConnectionProperties": ("account",),
     "SparkDataFrameConnectionProperties": (),
+    "SparkDataFrameExistingSessionProperties": (),
+    "SparkDataFrameRemoteSessionProperties": ("host",),
     "SqlServerConnectionProperties": ("host", "port", "database"),
     "TrinoConnectionProperties": ("host", "port", "catalog"),
 }
@@ -93,6 +95,21 @@ def test_a_canary_in_every_undeclared_field_never_changes_the_fingerprint(cls):
         assert _fingerprint(plain) == _fingerprint(cls.model_construct(**located, **{k: "other" for k in others}))
     else:
         assert _fingerprint(canaried) is None
+
+
+def test_one_location_written_two_ways_gives_one_fingerprint():
+    from soda_postgres.common.data_sources.postgres_data_source_connection import PostgresConnectionPassword
+    from soda_snowflake.common.data_sources.snowflake_data_source_connection import SnowflakeSharedConnectionProperties
+
+    def postgres(host, port, database):
+        return _fingerprint(PostgresConnectionPassword.model_construct(host=host, port=port, database=database))
+
+    assert postgres(" HTTPS://DB.Example.com/ ", "5432", "sales") == postgres("db.example.com", 5432, "sales")
+    # Some engines tell database names apart by case.
+    assert postgres("db.example.com", 5432, "Sales") != postgres("db.example.com", 5432, "sales")
+    assert _fingerprint(SnowflakeSharedConnectionProperties.model_construct(account="MyOrg-Acct"), "snowflake") == (
+        _fingerprint(SnowflakeSharedConnectionProperties.model_construct(account="myorg-acct"), "snowflake")
+    )
 
 
 def test_no_fingerprint_when_every_declared_field_is_none():
