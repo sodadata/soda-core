@@ -62,6 +62,7 @@ from soda_core.contracts.impl.scope import (
     count_scopes_and_scoped_checks,
     scope_key_error,
 )
+from soda_core.telemetry import plugin_distributions
 
 logger: logging.Logger = soda_logger
 
@@ -586,6 +587,7 @@ class CheckCollectionImpl:
         own_kind = cls.__dict__.get("kind", "")
         if own_kind:
             CheckCollectionImpl._REGISTRY[own_kind] = cls
+            plugin_distributions.registered("kind", own_kind)
 
     @classmethod
     def for_kind(cls, kind: str) -> type["CheckCollectionImpl"]:
@@ -602,6 +604,7 @@ class CheckCollectionImpl:
                 f"Registered: {available}. "
                 f"Ensure the subtype's package is imported before dispatching."
             )
+        plugin_distributions.used("kind", kind)
         return CheckCollectionImpl._REGISTRY[kind]
 
     # Plugin hooks. The dict on the ``CheckCollectionImpl`` base is the

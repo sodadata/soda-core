@@ -46,6 +46,7 @@ from soda_core.contracts.impl.contract_yaml import (
 )
 from soda_core.contracts.impl.diagnostics_warehouse_files import DiagnosticsWarehouseFiles
 from soda_core.contracts.impl.scope import BASE_SCOPE_KEY, Scope, ScopeHandling, ScopeSupport
+from soda_core.telemetry import plugin_distributions
 from soda_core.telemetry.soda_telemetry import SodaTelemetry
 
 logger: logging.Logger = soda_logger
@@ -170,6 +171,7 @@ class ContractVerificationHandlerRegistry(ABC):
     @classmethod
     def register(cls, verification_handler: ContractVerificationHandler) -> None:
         cls.contract_verification_handlers.append(verification_handler)
+        plugin_distributions.registered("verification_handler", type(verification_handler).__qualname__)
         for stage in verification_handler.provides_post_processing_stages():
             stage_name = stage.name
             if stage_name in cls.post_processing_stages:
@@ -189,11 +191,14 @@ def post_processing_handlers_for_current_scan() -> list[ContractVerificationHand
     """The registered handlers to dispatch on the current run. Both dispatch sites (the per-file
     loop inside ``verify()`` and the session executor's phase 3) go through here, so a handler
     that declares no stage on this run is not run against ``None`` ids either."""
-    return [
+    handlers = [
         handler
         for handler in ContractVerificationHandlerRegistry.contract_verification_handlers
         if _runs_on_current_scan(handler)
     ]
+    for handler in handlers:
+        plugin_distributions.used("verification_handler", type(handler).__qualname__)
+    return handlers
 
 
 def collect_post_processing_stages() -> list[PostProcessingStage]:
@@ -1298,6 +1303,7 @@ class CheckImpl:
     def register(cls, check_parser: CheckParser) -> None:
         for check_type_name in check_parser.get_check_type_names():
             cls.check_parsers[check_type_name] = check_parser
+            plugin_distributions.registered("check_type", check_type_name)
 
     @classmethod
     def get_check_type_names(cls) -> list[str]:
@@ -1313,6 +1319,7 @@ class CheckImpl:
         if isinstance(check_yaml.type_name, str):
             check_parser: Optional[CheckParser] = cls.check_parsers.get(check_yaml.type_name)
             if check_parser:
+                plugin_distributions.used("check_type", check_yaml.type_name)
                 check_impl = check_parser.parse_check(
                     contract_impl=contract_impl,
                     column_impl=column_impl,
