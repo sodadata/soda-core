@@ -1,4 +1,5 @@
-"""The data source fingerprints go to Soda Cloud on the results uploads only, and not with telemetry off."""
+"""The data source fingerprints go to Soda Cloud on the results upload only, and not with telemetry off or in the
+debug and test modes."""
 
 from __future__ import annotations
 
@@ -22,6 +23,13 @@ columns:
 checks:
   - row_count:
 """
+
+
+@pytest.fixture(autouse=True)
+def modes_that_send(monkeypatch):
+    """The debug and test modes leave the header off, so these tests run with both off."""
+    monkeypatch.delenv("SODA_CORE_TELEMETRY_LOCAL_DEBUG_MODE", raising=False)
+    monkeypatch.delenv("SODA_CORE_TELEMETRY_TEST_MODE", raising=False)
 
 
 @pytest.fixture
@@ -61,7 +69,7 @@ def test_the_results_upload_of_a_verify_carries_the_fingerprint(database_path, t
     assert _headers_by_type(mock_cloud)["sodaCoreInsertScanResults"][DATA_SOURCE_FINGERPRINTS_HEADER] == expected
 
 
-def test_only_the_results_uploads_carry_the_fingerprint(telemetry_spans):
+def test_no_other_command_carries_the_fingerprint(telemetry_spans):
     mock_cloud = MockSodaCloud()
 
     @soda_trace
@@ -82,13 +90,24 @@ def test_only_the_results_uploads_carry_the_fingerprint(telemetry_spans):
         "sodaCoreInsertScanResults",
     }
     assert headers_by_type.pop("sodaCoreInsertScanResults")[DATA_SOURCE_FINGERPRINTS_HEADER] == "a" * 64
-    assert headers_by_type.pop("sodaCoreInsertScanDataBatch")[DATA_SOURCE_FINGERPRINTS_HEADER] == "a" * 64
     assert not [name for name, headers in headers_by_type.items() if DATA_SOURCE_FINGERPRINTS_HEADER in headers]
 
 
 def test_no_header_with_telemetry_off(database_path, telemetry_spans, monkeypatch):
     monkeypatch.delenv("SODA_SCAN_ID", raising=False)
     monkeypatch.setenv("SODA_CORE_TELEMETRY_ENABLED", "false")
+    mock_cloud = MockSodaCloud()
+
+    _verify(database_path, mock_cloud)
+
+    headers = _headers_by_type(mock_cloud)["sodaCoreInsertScanResults"]
+    assert DATA_SOURCE_FINGERPRINTS_HEADER not in headers
+
+
+@pytest.mark.parametrize("mode", ["SODA_CORE_TELEMETRY_LOCAL_DEBUG_MODE", "SODA_CORE_TELEMETRY_TEST_MODE"])
+def test_no_header_in_the_debug_and_test_modes(database_path, telemetry_spans, monkeypatch, mode):
+    monkeypatch.delenv("SODA_SCAN_ID", raising=False)
+    monkeypatch.setenv(mode, "true")
     mock_cloud = MockSodaCloud()
 
     _verify(database_path, mock_cloud)
@@ -113,7 +132,8 @@ def test_no_header_without_a_fingerprint(tmp_path, telemetry_spans, monkeypatch)
 
 def test_the_header_is_deduplicated_lowercase_hex_and_at_most_32(telemetry_spans):
     fingerprints = [f"{i:064x}" for i in range(40)]
-    values = [fingerprints[0], fingerprints[0], "NOT-HEX", fingerprints[1].upper(), *fingerprints[1:]]
+    # fingerprints[10] ends in "a", so its uppercase form differs and must be dropped.
+    values = [fingerprints[0], fingerprints[0], "NOT-HEX", fingerprints[10].upper(), *fingerprints[1:]]
 
     @soda_trace
     def command():

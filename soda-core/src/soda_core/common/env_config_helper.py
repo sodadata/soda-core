@@ -32,7 +32,8 @@ _reported_telemetry_variables: set[str] = set()
 def _telemetry_switch(name: str, default: bool, unrecognised: bool) -> bool:
     """A telemetry variable as true or false. A value strtobool doesn't know reads as ``unrecognised``, with one warning,
     and never stops Soda from running. Each variable picks the reading that sends nothing to Soda: off for
-    SODA_CORE_TELEMETRY_ENABLED, on for the debug and test modes, which keep spans in the process."""
+    SODA_CORE_TELEMETRY_ENABLED, on for the debug and test modes, which keep spans in the process and leave the data
+    source fingerprints off Soda Cloud uploads."""
     value = os.getenv(name)
     if value is None:
         return default
