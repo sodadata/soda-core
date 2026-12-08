@@ -40,6 +40,21 @@ apostrophe_test_table_specification = (
     .build()
 )
 
+boolean_test_table_specification = (
+    TestTableSpecification.builder()
+    .table_purpose("invalid_boolean")
+    .column_varchar("id")
+    .column_boolean("is_current")
+    .rows(
+        rows=[
+            ("1", True),
+            ("2", False),
+            ("3", None),
+        ]
+    )
+    .build()
+)
+
 escaped_metacharacter_test_table_specification = (
     TestTableSpecification.builder()
     .table_purpose("invalid_regex_escape")
@@ -187,6 +202,37 @@ def test_invalid_values_with_null(data_source_test_helper: DataSourceTestHelper)
             check_result=contract_verification_result.check_results[0], diagnostic_name="invalid_count"
         )
         == 1
+    )
+
+
+@pytest.mark.parametrize(
+    "validity, expected_invalid_count",
+    [
+        ("valid_values: [true, false]", 0),
+        ("valid_values: [true]", 1),
+        ("invalid_values: [false]", 1),
+    ],
+)
+def test_boolean_validity_values(
+    data_source_test_helper: DataSourceTestHelper, validity: str, expected_invalid_count: int
+):
+    test_table = data_source_test_helper.ensure_test_table(boolean_test_table_specification)
+
+    contract_verification_result: ContractVerificationResult = data_source_test_helper.verify_contract(
+        test_table=test_table,
+        contract_yaml_str=f"""
+            columns:
+              - name: is_current
+                checks:
+                  - invalid:
+                      {validity}
+        """,
+    ).contract_verification_results[0]
+    assert (
+        get_diagnostic_value(
+            check_result=contract_verification_result.check_results[0], diagnostic_name="invalid_count"
+        )
+        == expected_invalid_count
     )
 
 
