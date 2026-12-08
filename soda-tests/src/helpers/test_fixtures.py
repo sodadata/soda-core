@@ -47,6 +47,8 @@ def env_vars() -> dict:
 def telemetry_spans(monkeypatch) -> InMemorySpanExporter:
     """Telemetry on, and the spans Soda records in this test, in memory. Read them with ``get_finished_spans()``."""
     monkeypatch.setenv("SODA_CORE_TELEMETRY_ENABLED", "true")
+    # A developer's own v3 opt-out in ~/.soda/config.yml must not turn these tests off.
+    monkeypatch.setattr("soda_core.telemetry.soda_telemetry.v3_opted_out", lambda: False)
     exporter = InMemorySpanExporter()
     provider = TracerProvider()
     provider.add_span_processor(SimpleSpanProcessor(exporter))

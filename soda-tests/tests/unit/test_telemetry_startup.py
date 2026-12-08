@@ -55,8 +55,10 @@ print("%s" + json.dumps({
 
 
 @pytest.mark.parametrize("order", ["user_first", "soda_first"])
-def test_a_users_own_tracing_keeps_its_spans_and_gets_none_of_sodas(order):
+def test_a_users_own_tracing_keeps_its_spans_and_gets_none_of_sodas(order, tmp_path):
     environment: dict[str, str] = dict(os.environ)
+    # The install id goes to ~/.soda/config.yml, so not the real one.
+    environment["HOME"] = str(tmp_path)
     environment["SODA_CORE_TELEMETRY_ENABLED"] = "true"
     environment["SODA_CORE_TELEMETRY_TEST_MODE"] = "true"
     environment["PYTHONPATH"] = os.pathsep.join(path for path in sys.path if path)
@@ -66,6 +68,7 @@ def test_a_users_own_tracing_keeps_its_spans_and_gets_none_of_sodas(order):
         capture_output=True,
         text=True,
         timeout=300,
+        cwd=tmp_path,
     )
     assert completed.returncode == 0, completed.stderr
     assert "Overriding of current TracerProvider is not allowed" not in completed.stderr
@@ -79,9 +82,10 @@ def test_a_users_own_tracing_keeps_its_spans_and_gets_none_of_sodas(order):
 
 
 @pytest.fixture
-def own_provider(monkeypatch):
+def own_provider(monkeypatch, tmp_path):
     """Soda's own provider, built from scratch in test mode, so it records spans and sends them nowhere."""
     monkeypatch.setenv("SODA_CORE_TELEMETRY_TEST_MODE", "true")
+    monkeypatch.setenv("HOME", str(tmp_path))
     SodaTelemetry().use_tracer_provider(None)
     yield SodaTelemetry()
     SodaTelemetry().use_tracer_provider(None)
