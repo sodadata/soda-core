@@ -63,9 +63,8 @@ class FakeEntryPoints:
         return self.entry_points[group]
 
 
-@pytest.fixture
-def fake_plugin(monkeypatch):
-    """Loads FakePlugin through load_plugins as distribution ``Soda_Fake.Pkg``, and undoes its registrations."""
+def _load_fake_plugin(monkeypatch, distribution: str) -> None:
+    """Loads FakePlugin through load_plugins as ``distribution``, and undoes its registrations after the test."""
     monkeypatch.setattr(CheckImpl, "check_parsers", dict(CheckImpl.check_parsers))
     monkeypatch.setattr(CheckCollectionImpl, "_REGISTRY", dict(CheckCollectionImpl._REGISTRY))
     monkeypatch.setattr(
@@ -76,7 +75,7 @@ def fake_plugin(monkeypatch):
     monkeypatch.setattr(
         plugin_distributions, "_distribution_by_registration", dict(plugin_distributions._distribution_by_registration)
     )
-    entry_point = SimpleNamespace(name="fake", dist=SimpleNamespace(name="Soda_Fake.Pkg"), load=lambda: FakePlugin)
+    entry_point = SimpleNamespace(name="fake", dist=SimpleNamespace(name=distribution), load=lambda: FakePlugin)
     monkeypatch.setattr(
         plugins,
         "entry_points",
@@ -87,6 +86,11 @@ def fake_plugin(monkeypatch):
     plugins.load_plugins()
 
 
+@pytest.fixture
+def fake_plugin(monkeypatch):
+    _load_fake_plugin(monkeypatch, "Soda_Fake.Pkg")
+
+
 def _packages_used(span) -> list[str]:
     return list(span.attributes.get("soda.packages_used", ()))
 
@@ -95,7 +99,6 @@ def test_load_plugins_tags_what_a_plugin_registers_with_its_distribution(fake_pl
     by_registration = plugin_distributions._distribution_by_registration
     assert by_registration[("data_source", "fakedb")] == "soda-fake-pkg"
     assert by_registration[("check_type", "fake_check")] == "soda-fake-pkg"
-    assert by_registration[("verification_handler", "FakeHandler")] == "soda-fake-pkg"
     assert by_registration[("kind", "fake_kind")] == "soda-fake-pkg"
 
 
@@ -112,7 +115,8 @@ def test_a_check_type_that_ran_names_its_distribution(fake_plugin, telemetry_spa
     assert _packages_used(span) == ["soda-fake-pkg"]
 
 
-def test_a_verification_handler_that_ran_names_its_distribution(fake_plugin, telemetry_spans):
+def test_a_verification_handler_is_never_named(fake_plugin, telemetry_spans):
+    # Every handler runs on every verify, whether it does anything or not, so running says nothing about use.
     @soda_trace
     def command():
         post_processing_handlers_for_current_scan()
@@ -120,7 +124,24 @@ def test_a_verification_handler_that_ran_names_its_distribution(fake_plugin, tel
     command()
 
     [span] = telemetry_spans.get_finished_spans()
-    assert "soda-fake-pkg" in _packages_used(span)
+    assert _packages_used(span) == []
+
+
+def test_a_plugin_from_a_package_not_named_soda_is_never_named(monkeypatch, telemetry_spans):
+    _load_fake_plugin(monkeypatch, "acme-inhouse-checks")
+
+    @soda_trace
+    def command():
+        CheckImpl.parse_check(
+            contract_impl=SimpleNamespace(data_source_impl=None), check_yaml=SimpleNamespace(type_name="fake_check")
+        )
+        CheckCollectionImpl.for_kind("fake_kind")
+
+    command()
+
+    [span] = telemetry_spans.get_finished_spans()
+    assert _packages_used(span) == []
+    assert "acme-inhouse-checks" not in plugin_distributions._distribution_by_registration.values()
 
 
 def test_a_check_collection_kind_that_ran_names_its_distribution(fake_plugin, telemetry_spans):

@@ -171,7 +171,6 @@ class ContractVerificationHandlerRegistry(ABC):
     @classmethod
     def register(cls, verification_handler: ContractVerificationHandler) -> None:
         cls.contract_verification_handlers.append(verification_handler)
-        plugin_distributions.registered("verification_handler", type(verification_handler).__qualname__)
         for stage in verification_handler.provides_post_processing_stages():
             stage_name = stage.name
             if stage_name in cls.post_processing_stages:
@@ -191,14 +190,11 @@ def post_processing_handlers_for_current_scan() -> list[ContractVerificationHand
     """The registered handlers to dispatch on the current run. Both dispatch sites (the per-file
     loop inside ``verify()`` and the session executor's phase 3) go through here, so a handler
     that declares no stage on this run is not run against ``None`` ids either."""
-    handlers = [
+    return [
         handler
         for handler in ContractVerificationHandlerRegistry.contract_verification_handlers
         if _runs_on_current_scan(handler)
     ]
-    for handler in handlers:
-        plugin_distributions.used("verification_handler", type(handler).__qualname__)
-    return handlers
 
 
 def collect_post_processing_stages() -> list[PostProcessingStage]:
