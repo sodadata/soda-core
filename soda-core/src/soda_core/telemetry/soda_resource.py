@@ -5,10 +5,13 @@ Only whether an environment variable is set leaves the machine, never its value.
 
 from __future__ import annotations
 
+import contextlib
 import io
 import os
 import re
+import stat
 import sys
+import tempfile
 import uuid
 from importlib.metadata import distributions
 
@@ -69,36 +72,62 @@ def _read_or_create_install_id() -> str:
     paths = _config_paths()
     for path in paths:
         if os.path.exists(path):
-            with open(path) as f:
-                config = yaml.load(f)
-            if config is None:
-                config = {}
-            if not isinstance(config, dict):
-                raise ValueError("not a mapping")
-            existing = config.get(INSTALL_ID_KEY)
-            if isinstance(existing, str) and existing:
-                return existing
-            new_id = str(uuid.uuid4())
-            config[INSTALL_ID_KEY] = new_id
-            _write(yaml, path, config)
-            return new_id
+            return _install_id_in(yaml, path)
     new_id = str(uuid.uuid4())
+    text = _dump(yaml, {INSTALL_ID_KEY: new_id})
     for path in paths:
         try:
             os.makedirs(os.path.dirname(os.path.abspath(path)), exist_ok=True)
-            _write(yaml, path, {INSTALL_ID_KEY: new_id})
+        except OSError:
+            continue
+        try:
+            with open(path, "x") as f:
+                f.write(text)
             return new_id
+        except FileExistsError:
+            # Another Soda process created it first. Use its id, so both runs report one install.
+            return _install_id_in(yaml, path)
         except OSError:
             continue
     return new_id
 
 
-def _write(yaml: YAML, path: str, config: dict) -> None:
-    # Dumped before the file is opened, so a failed dump never truncates the file and loses the user's other keys.
+def _install_id_in(yaml: YAML, path: str) -> str:
+    """The id in an existing config file, added to it if missing."""
+    with open(path) as f:
+        config = yaml.load(f)
+    if config is None:
+        config = {}
+    if not isinstance(config, dict):
+        raise ValueError("not a mapping")
+    existing = config.get(INSTALL_ID_KEY)
+    if isinstance(existing, str) and existing:
+        return existing
+    new_id = str(uuid.uuid4())
+    config[INSTALL_ID_KEY] = new_id
+    _replace(path, _dump(yaml, config))
+    return new_id
+
+
+def _dump(yaml: YAML, config: dict) -> str:
     text = io.StringIO()
     yaml.dump(config, text)
-    with open(path, "w") as f:
-        f.write(text.getvalue())
+    return text.getvalue()
+
+
+def _replace(path: str, text: str) -> None:
+    """Writes a temporary file next to ``path`` and renames it over ``path``. A failed write or a concurrent reader
+    never sees the user's file empty, and a symlink at ``path`` is replaced, not written through."""
+    fd, temporary_path = tempfile.mkstemp(dir=os.path.dirname(os.path.abspath(path)), prefix=".config.", suffix=".yml")
+    try:
+        with os.fdopen(fd, "w") as f:
+            f.write(text)
+        os.chmod(temporary_path, stat.S_IMODE(os.stat(path).st_mode))
+        os.replace(temporary_path, path)
+    except BaseException:
+        with contextlib.suppress(OSError):
+            os.unlink(temporary_path)
+        raise
 
 
 def environment() -> str:
