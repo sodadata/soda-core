@@ -4,7 +4,7 @@ import logging
 import re
 from abc import ABC
 from datetime import datetime, timedelta, timezone, tzinfo
-from typing import Literal, Optional, Union
+from typing import ClassVar, Literal, Optional, Tuple, Union
 from zoneinfo import ZoneInfo
 
 import pyathena
@@ -90,6 +90,8 @@ class LenientTypeConverter(DefaultTypeConverter):
 
 
 class AthenaConnectionProperties(DataSourceConnectionProperties, ABC):
+    fingerprint_fields: ClassVar[Tuple[str, ...]] = ("region_name", "staging_dir")
+
     # Static AWS credentials are optional. When omitted, the AWS SDK resolves
     # credentials from its default provider chain (e.g. IAM Roles for Service
     # Accounts / web identity federation, instance profiles, profile_name).
