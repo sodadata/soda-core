@@ -156,6 +156,30 @@ def test_install_id_added_to_an_existing_file_keeps_every_other_key(config_paths
     assert not config_paths[0].exists()
 
 
+def test_a_failed_write_leaves_the_users_file_whole(config_paths, monkeypatch):
+    original = "# mine\nsend_anonymous_usage_stats: false\n"
+    config_paths[0].parent.mkdir()
+    config_paths[0].write_text(original)
+
+    def fail(*args):
+        raise OSError("No space left on device")
+
+    monkeypatch.setattr(soda_resource.os, "replace", fail)
+
+    assert _is_uuid(install_id())
+    assert config_paths[0].read_text() == original
+    assert [path.name for path in config_paths[0].parent.iterdir()] == ["config.yml"]
+
+
+def test_a_file_another_process_created_first_gives_its_id(config_paths, monkeypatch):
+    config_paths[0].parent.mkdir()
+    config_paths[0].write_text("user_cookie_id: the-other-process\n")
+    # As if the other process created the file after this one looked for it.
+    monkeypatch.setattr(soda_resource.os.path, "exists", lambda path: False)
+
+    assert install_id() == "the-other-process"
+
+
 def test_install_id_with_unwritable_home_and_cwd_goes_to_the_fallback(config_paths):
     # A file where the folder should be fails the same way for root, which ignores permissions.
     config_paths[0].parent.parent.rmdir()
