@@ -1,7 +1,8 @@
 """Which distribution registered what, so a span can name the Soda packages whose plugins it ran.
 
 ``load_plugins`` sets the distribution of the entry point it is loading. Registrations made meanwhile are tagged with
-it. Nothing registered outside ``load_plugins`` is tagged, so it never shows up in ``soda.packages_used``.
+it. Only ``soda`` and ``soda-*`` distributions are tagged, the set ``soda.packages`` reports, so a user's own
+extension package is never named. Nothing registered outside ``load_plugins`` is tagged either.
 """
 
 from __future__ import annotations
@@ -21,10 +22,15 @@ def normalized_name(name: str) -> str:
     return re.sub(r"[-_.]+", "-", name).lower()
 
 
+def is_soda_package(normalized: str) -> bool:
+    return normalized == "soda" or normalized.startswith("soda-")
+
+
 @contextmanager
 def loading(distribution: Optional[str]) -> Iterator[None]:
     global _loading
-    previous, _loading = _loading, normalized_name(distribution) if distribution else None
+    name = normalized_name(distribution) if distribution else None
+    previous, _loading = _loading, name if name and is_soda_package(name) else None
     try:
         yield
     finally:
