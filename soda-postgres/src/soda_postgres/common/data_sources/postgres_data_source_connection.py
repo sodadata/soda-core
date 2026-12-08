@@ -6,7 +6,7 @@ import uuid
 from abc import ABC
 from datetime import timezone, tzinfo
 from pathlib import Path
-from typing import Callable, ClassVar, Dict, Literal, Optional, Union
+from typing import Callable, ClassVar, Dict, Literal, Optional, Tuple, Union
 
 import psycopg
 from pydantic import Field, IPvAnyAddress, SecretStr, field_validator
@@ -55,6 +55,8 @@ class PostgresConnectionString(PostgresConnectionProperties):
 
 
 class PostgresConnectionPropertiesBase(PostgresConnectionProperties, ABC):
+    fingerprint_fields: ClassVar[Tuple[str, ...]] = ("host", "port", "database")
+
     host: Union[str, IPvAnyAddress] = Field(..., description="Database host (hostname or IP address)")
     port: int = Field(5432, description="Database port (1-65535)", ge=1, le=65535)
     database: str = Field(..., description="Database name", min_length=1, max_length=63)

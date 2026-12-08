@@ -46,6 +46,7 @@ from soda_core.contracts.impl.contract_yaml import (
 )
 from soda_core.contracts.impl.diagnostics_warehouse_files import DiagnosticsWarehouseFiles
 from soda_core.contracts.impl.scope import BASE_SCOPE_KEY, Scope, ScopeHandling, ScopeSupport
+from soda_core.telemetry.soda_telemetry import SodaTelemetry
 
 logger: logging.Logger = soda_logger
 
@@ -402,6 +403,7 @@ class ContractVerificationSessionImpl:
             data_source_yaml_sources=data_source_yaml_sources,
             provided_variable_values=provided_variable_values,
         )
+        SodaTelemetry().ingest_data_sources(list(data_source_impls_by_name.values()))
 
         # Track which data sources had no open connection at session start so
         # we only close those that this session itself opened (caller-supplied

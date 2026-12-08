@@ -1,3 +1,5 @@
+import hashlib
+import json
 import platform
 import threading
 from argparse import SUPPRESS, ArgumentParser, Namespace, _SubParsersAction
@@ -112,8 +114,29 @@ class SodaTelemetry:
             span.set_attributes(values)
 
     @staticmethod
-    def get_datasource_hash(data_source: DataSourceImpl):
-        return data_source.generate_safe_hash()
+    def data_source_fingerprint(data_source: DataSourceImpl) -> Optional[str]:
+        """sha256 of the type and the connection's fingerprint_fields, the way v3's DataSource.hash_data
+        hashes safe_connection_data(). None when the connector declares no fields or all of them are None."""
+        try:
+            connection = data_source.data_source_model.connection_properties
+            values = [getattr(connection, field, None) for field in connection.fingerprint_fields]
+            if all(value is None for value in values):
+                return None
+            data = [data_source.type_name, *values]
+            return hashlib.sha256(json.dumps(data, sort_keys=True).encode()).hexdigest()
+        except Exception as e:
+            # The verification runs either way.
+            soda_logger.debug(f"Could not fingerprint a data source for telemetry: {type(e).__name__}")
+            return None
+
+    def ingest_data_sources(self, data_sources: list[DataSourceImpl]) -> None:
+        """One fingerprint per data source the verification built that has one."""
+        if current_soda_span.get() is None:
+            return
+        fingerprints = [self.data_source_fingerprint(data_source) for data_source in data_sources]
+        fingerprints = [fingerprint for fingerprint in fingerprints if fingerprint]
+        if fingerprints:
+            self.set_attribute("soda.data_source_fingerprints", fingerprints)
 
     def ingest_cli_arguments(self, parser: ArgumentParser, args: Namespace) -> None:
         """Which flags the command got, with the value of switches, choices and numbers, and a count for the rest."""
