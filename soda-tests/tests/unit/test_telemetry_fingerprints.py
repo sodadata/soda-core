@@ -63,11 +63,11 @@ def _connection_classes() -> list[type[DataSourceConnectionProperties]]:
     return sorted(set(found), key=lambda cls: f"{cls.__module__}.{cls.__name__}")
 
 
-def _fingerprint(connection: DataSourceConnectionProperties, type_name: str = "postgres"):
+def _fingerprint(connection: DataSourceConnectionProperties, type_name: str = "postgres", legacy: bool = False):
     data_source = SimpleNamespace(
         data_source_model=SimpleNamespace(connection_properties=connection), type_name=type_name
     )
-    return SodaTelemetry.data_source_fingerprint(data_source)
+    return SodaTelemetry.data_source_fingerprint(data_source, legacy=legacy)
 
 
 def test_each_core_connector_declares_the_expected_fields():
@@ -110,6 +110,17 @@ def test_one_location_written_two_ways_gives_one_fingerprint():
     assert _fingerprint(SnowflakeSharedConnectionProperties.model_construct(account="MyOrg-Acct"), "snowflake") == (
         _fingerprint(SnowflakeSharedConnectionProperties.model_construct(account="myorg-acct"), "snowflake")
     )
+
+
+def test_the_legacy_fingerprint_hashes_the_values_as_written_like_v3():
+    from soda_postgres.common.data_sources.postgres_data_source_connection import PostgresConnectionPassword
+
+    connection = PostgresConnectionPassword.model_construct(host="DB.Example.com", port=5432, database="sales")
+
+    v3_hash = hashlib.sha256(json.dumps(["postgres", "DB.Example.com", 5432, "sales"]).encode()).hexdigest()
+    normalized = hashlib.sha256(json.dumps(["postgres", "db.example.com", 5432, "sales"]).encode()).hexdigest()
+    assert _fingerprint(connection, legacy=True) == v3_hash
+    assert _fingerprint(connection) == normalized
 
 
 def test_no_fingerprint_when_every_declared_field_is_none():
@@ -176,6 +187,7 @@ def test_a_verify_span_has_no_fingerprint_when_the_connector_declares_no_fields(
 
     [span] = telemetry_spans.get_finished_spans()
     assert "soda.data_source_fingerprints" not in span.attributes
+    assert "soda.data_source_legacy_fingerprints" not in span.attributes
 
 
 def test_a_verify_span_carries_one_fingerprint_per_data_source(telemetry_spans, paths, monkeypatch):
@@ -188,4 +200,6 @@ def test_a_verify_span_carries_one_fingerprint_per_data_source(telemetry_spans, 
     [span] = telemetry_spans.get_finished_spans()
     expected = hashlib.sha256(json.dumps(["duckdb", paths["db"]], sort_keys=True).encode()).hexdigest()
     assert list(span.attributes["soda.data_source_fingerprints"]) == [expected]
+    # duckdb's database isn't a host-like field, so the legacy fingerprint is the same here.
+    assert list(span.attributes["soda.data_source_legacy_fingerprints"]) == [expected]
     assert paths["db"] not in span.to_json()

@@ -120,15 +120,19 @@ class SodaTelemetry:
             span.set_attributes(values)
 
     @staticmethod
-    def data_source_fingerprint(data_source: DataSourceImpl) -> Optional[str]:
+    def data_source_fingerprint(data_source: DataSourceImpl, legacy: bool = False) -> Optional[str]:
         """sha256 of the type and the connection's fingerprint_fields, the way v3's DataSource.hash_data
-        hashes safe_connection_data(). None when the connector declares no fields or all of them are None."""
+        hashes safe_connection_data(). The values are normalized first, unless ``legacy``: the legacy fingerprint
+        hashes them as written, as v3 did, so it can match v3's ids. None when the connector declares no fields or all
+        of them are None."""
         try:
             connection = data_source.data_source_model.connection_properties
-            values = [
-                _normalized_fingerprint_value(field, getattr(connection, field, None))
-                for field in connection.fingerprint_fields
-            ]
+            values = [getattr(connection, field, None) for field in connection.fingerprint_fields]
+            if not legacy:
+                values = [
+                    _normalized_fingerprint_value(field, value)
+                    for field, value in zip(connection.fingerprint_fields, values)
+                ]
             if all(value is None for value in values):
                 return None
             data = [data_source.type_name, *values]
@@ -139,13 +143,18 @@ class SodaTelemetry:
             return None
 
     def ingest_data_sources(self, data_sources: list[DataSourceImpl]) -> None:
-        """One fingerprint per data source the verification built that has one."""
+        """One fingerprint per data source the verification built that has one, and its legacy fingerprint at the same
+        position in the legacy list."""
         if current_soda_span.get() is None:
             return
-        fingerprints = [self.data_source_fingerprint(data_source) for data_source in data_sources]
-        fingerprints = [fingerprint for fingerprint in fingerprints if fingerprint]
-        if fingerprints:
-            self.set_attribute("soda.data_source_fingerprints", fingerprints)
+        pairs = [
+            (self.data_source_fingerprint(data_source), self.data_source_fingerprint(data_source, legacy=True))
+            for data_source in data_sources
+        ]
+        pairs = [(fingerprint, legacy) for fingerprint, legacy in pairs if fingerprint and legacy]
+        if pairs:
+            self.set_attribute("soda.data_source_fingerprints", [fingerprint for fingerprint, _ in pairs])
+            self.set_attribute("soda.data_source_legacy_fingerprints", [legacy for _, legacy in pairs])
 
     def ingest_cli_arguments(self, parser: ArgumentParser, args: Namespace) -> None:
         """Which flags the command got, with the value of switches, choices and numbers, and a count for the rest."""
