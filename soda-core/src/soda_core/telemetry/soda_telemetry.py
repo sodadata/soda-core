@@ -36,6 +36,8 @@ current_soda_span: ContextVar[Optional[Span]] = ContextVar("current_soda_span", 
 # tell them apart by it.
 HOST_LIKE_FINGERPRINT_FIELDS: frozenset[str] = frozenset({"host", "account", "domain"})
 
+DATA_SOURCE_FINGERPRINTS_HEADER: str = "X-Soda-Data-Source-Fingerprints"
+
 
 class SodaTelemetry:
     """Soda Open Telemetry tracing.
@@ -159,6 +161,16 @@ class SodaTelemetry:
         if pairs:
             self.set_attribute("soda.data_source_fingerprints", [fingerprint for fingerprint, _ in pairs])
             self.set_attribute("soda.data_source_legacy_fingerprints", [legacy for _, legacy in pairs])
+
+    def data_source_fingerprints_header(self) -> dict[str, str]:
+        """The open span's data source fingerprints as a Soda Cloud request header: lowercase sha256 hex, comma
+        separated, deduplicated, at most 32. Empty with telemetry off or no fingerprint."""
+        span = current_soda_span.get()
+        if span is None or not self.enabled:
+            return {}
+        values = (getattr(span, "attributes", None) or {}).get("soda.data_source_fingerprints", ())
+        fingerprints = [value for value in dict.fromkeys(values) if re.fullmatch(r"[0-9a-f]{64}", value)][:32]
+        return {DATA_SOURCE_FINGERPRINTS_HEADER: ",".join(fingerprints)} if fingerprints else {}
 
     def ingest_cli_arguments(self, parser: ArgumentParser, args: Namespace) -> None:
         """Which flags the command got, with the value of switches, choices and numbers, and a count for the rest."""
