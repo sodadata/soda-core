@@ -1,6 +1,7 @@
 import hashlib
 import json
 import platform
+import re
 import threading
 from argparse import SUPPRESS, ArgumentParser, Namespace, _SubParsersAction
 from contextvars import ContextVar
@@ -27,6 +28,11 @@ if TYPE_CHECKING:
 # The Soda span of the command or API call in progress, set by soda_trace. Attributes go only there, never to a span
 # of the caller's own.
 current_soda_span: ContextVar[Optional[Span]] = ContextVar("current_soda_span", default=None)
+
+# Fingerprint fields holding a host name or an account. Their case, scheme and trailing slash say nothing about the
+# location, so they're dropped before hashing. Database, catalog and similar names keep their case: some engines
+# tell them apart by it.
+HOST_LIKE_FINGERPRINT_FIELDS: frozenset[str] = frozenset({"host", "account", "domain"})
 
 
 class SodaTelemetry:
@@ -119,7 +125,10 @@ class SodaTelemetry:
         hashes safe_connection_data(). None when the connector declares no fields or all of them are None."""
         try:
             connection = data_source.data_source_model.connection_properties
-            values = [getattr(connection, field, None) for field in connection.fingerprint_fields]
+            values = [
+                _normalized_fingerprint_value(field, getattr(connection, field, None))
+                for field in connection.fingerprint_fields
+            ]
             if all(value is None for value in values):
                 return None
             data = [data_source.type_name, *values]
@@ -184,6 +193,19 @@ class SodaTelemetry:
                 "result__unscoped_checks_count": unscoped_checks_count,
             }
         )
+
+
+def _normalized_fingerprint_value(field: str, value: Any) -> Any:
+    """One location written two ways gives one fingerprint: surrounding spaces go, a host-like value loses its case,
+    scheme and trailing slash, and a port written as text becomes a number."""
+    if not isinstance(value, str):
+        return value
+    value = value.strip()
+    if field in HOST_LIKE_FINGERPRINT_FIELDS:
+        return re.sub(r"^[a-z][a-z0-9+.-]*://", "", value.lower()).rstrip("/")
+    if field == "port" and value.isdigit():
+        return int(value)
+    return value
 
 
 def describe_cli_arguments(parser: ArgumentParser, args: Namespace) -> dict[str, Any]:
