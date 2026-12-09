@@ -10,6 +10,25 @@ from soda_core.common.utils import strtobool
 
 logger: logging.Logger = soda_logger
 
+# The telemetry variables whose unrecognised value was already reported, so each is reported once per process.
+_reported_telemetry_variables: set[str] = set()
+
+
+def _telemetry_switch(name: str, default: bool, unrecognised: bool) -> bool:
+    """A telemetry variable as true or false. A value strtobool doesn't know reads as ``unrecognised``, with one warning,
+    and never stops Soda from running. Each variable picks the reading that sends nothing to Soda: off for
+    SODA_CORE_TELEMETRY_ENABLED, on for the debug and test modes, which keep spans in the process."""
+    value = os.getenv(name)
+    if value is None:
+        return default
+    try:
+        return bool(strtobool(value))
+    except ValueError:
+        if name not in _reported_telemetry_variables:
+            _reported_telemetry_variables.add(name)
+            logger.warning(f"{name}={value!r} is not true or false. Soda reads it as {str(unrecognised).lower()}.")
+        return unrecognised
+
 
 class EnvConfigHelper:
     """
@@ -39,15 +58,15 @@ class EnvConfigHelper:
 
     @property
     def soda_core_telemetry_enabled(self) -> bool:
-        return strtobool(os.getenv("SODA_CORE_TELEMETRY_ENABLED", "true"))
+        return _telemetry_switch("SODA_CORE_TELEMETRY_ENABLED", default=True, unrecognised=False)
 
     @property
     def soda_core_telemetry_local_debug_mode(self) -> bool:
-        return strtobool(os.getenv("SODA_CORE_TELEMETRY_LOCAL_DEBUG_MODE", "false"))
+        return _telemetry_switch("SODA_CORE_TELEMETRY_LOCAL_DEBUG_MODE", default=False, unrecognised=True)
 
     @property
     def soda_core_telemetry_test_mode(self) -> bool:
-        return strtobool(os.getenv("SODA_CORE_TELEMETRY_TEST_MODE", "false"))
+        return _telemetry_switch("SODA_CORE_TELEMETRY_TEST_MODE", default=False, unrecognised=True)
 
     @property
     def soda_instruction_id(self) -> str | None:
