@@ -169,30 +169,49 @@ def describe_cli_arguments(parser: ArgumentParser, args: Namespace) -> dict[str,
     """
     attributes: dict[str, Any] = {}
     flags: list[str] = []
-    while True:
-        subcommands: Optional[_SubParsersAction] = None
-        for action in parser._actions:
-            if isinstance(action, _SubParsersAction):
-                subcommands = action
-                continue
-            if action.default is SUPPRESS:
-                continue
-            value = getattr(args, action.dest, None)
-            # shortcut: a flag given its default value, like -btm 60, reads as not given. Read sys.argv if that matters.
-            if value == action.default:
-                continue
-            flags.append(action.dest)
-            if _is_soda_defined(action, value):
-                attributes[f"cli__{action.dest}"] = value
-            else:
-                attributes[f"cli__{action.dest}__count"] = len(value) if isinstance(value, list) else 1
-        chosen = getattr(args, subcommands.dest, None) if subcommands else None
-        if chosen not in (subcommands.choices if subcommands else {}):
-            break
-        attributes[f"cli__{subcommands.dest}"] = chosen
-        parser = subcommands.choices[chosen]
+    current: Optional[ArgumentParser] = parser
+    while current is not None:
+        subcommands = _describe_flags(current, args, attributes, flags)
+        current = _chosen_subcommand(subcommands, args, attributes)
     attributes["cli__flags"] = flags
     return attributes
+
+
+def _describe_flags(
+    parser: ArgumentParser, args: Namespace, attributes: dict[str, Any], flags: list[str]
+) -> Optional[_SubParsersAction]:
+    """Adds the flags given at one level of the parser tree to ``attributes`` and ``flags``, and returns that level's
+    subcommands, if it has any."""
+    subcommands: Optional[_SubParsersAction] = None
+    for action in parser._actions:
+        if isinstance(action, _SubParsersAction):
+            subcommands = action
+            continue
+        if action.default is SUPPRESS:
+            continue
+        value = getattr(args, action.dest, None)
+        # shortcut: a flag given its default value, like -btm 60, reads as not given. Read sys.argv if that matters.
+        if value == action.default:
+            continue
+        flags.append(action.dest)
+        if _is_soda_defined(action, value):
+            attributes[f"cli__{action.dest}"] = value
+        else:
+            attributes[f"cli__{action.dest}__count"] = len(value) if isinstance(value, list) else 1
+    return subcommands
+
+
+def _chosen_subcommand(
+    subcommands: Optional[_SubParsersAction], args: Namespace, attributes: dict[str, Any]
+) -> Optional[ArgumentParser]:
+    """The parser of the subcommand that ran, named in ``attributes``. None when this level has no subcommand."""
+    if subcommands is None:
+        return None
+    chosen = getattr(args, subcommands.dest, None)
+    if chosen not in subcommands.choices:
+        return None
+    attributes[f"cli__{subcommands.dest}"] = chosen
+    return subcommands.choices[chosen]
 
 
 def _is_soda_defined(action, value: Any) -> bool:
