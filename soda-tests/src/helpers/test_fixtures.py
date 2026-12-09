@@ -43,7 +43,7 @@ def env_vars() -> dict:
     os.environ.update(original_env_vars)
 
 
-@pytest.fixture(scope="function")
+@pytest.fixture
 def telemetry_spans(monkeypatch) -> InMemorySpanExporter:
     """Telemetry on, and the spans Soda records in this test, in memory. Read them with ``get_finished_spans()``."""
     monkeypatch.setenv("SODA_CORE_TELEMETRY_ENABLED", "true")
