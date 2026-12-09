@@ -14,21 +14,22 @@ from soda_core.telemetry.soda_telemetry import SodaTelemetry, current_soda_span
 logger: logging.Logger = soda_logger
 
 
-def soda_trace(fn: callable):
-    def _after_exec(span: Span, error: Optional[BaseException] = None):
-        if error:
-            code = getattr(error, "code", None)
-            try:
-                if ExitCode(code) in OK_CODES:
-                    span.set_status(Status(StatusCode.OK))
-                else:
-                    span.set_status(Status(StatusCode.ERROR, str(code)))
-            except (ValueError, TypeError):
-                # The type only: exception messages name files, datasets and hosts.
-                span.set_status(Status(StatusCode.ERROR, type(error).__name__))
-        else:
-            span.set_status(Status(StatusCode.OK))
+def _set_status(span: Span, error: Optional[BaseException] = None):
+    if error:
+        code = getattr(error, "code", None)
+        try:
+            if ExitCode(code) in OK_CODES:
+                span.set_status(Status(StatusCode.OK))
+            else:
+                span.set_status(Status(StatusCode.ERROR, str(code)))
+        except (ValueError, TypeError):
+            # The type only: exception messages name files, datasets and hosts.
+            span.set_status(Status(StatusCode.ERROR, type(error).__name__))
+    else:
+        span.set_status(Status(StatusCode.OK))
 
+
+def soda_trace(fn: callable):
     @wraps(fn)
     def wrapper(*original_args, **original_kwargs):
         # One span per command: an API that the CLI or another API calls adds to the open span.
@@ -50,12 +51,12 @@ def soda_trace(fn: callable):
         token = current_soda_span.set(span)
         try:
             result = fn(*original_args, **original_kwargs)
-            _after_exec(span)
+            _set_status(span)
             return result
         except BaseException as e:
             # Catch base exception to deal with system exit codes as well. Only the status is recorded: OTel would
             # otherwise send the exception message and stack trace.
-            _after_exec(span, e)
+            _set_status(span, e)
             raise e
         finally:
             current_soda_span.reset(token)
