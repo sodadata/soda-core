@@ -59,8 +59,7 @@ def _read_or_create_install_id() -> str:
         except OSError:
             continue
         try:
-            with open(path, "x") as f:
-                f.write(text)
+            _create(path, text)
             return new_id
         except FileExistsError:
             # Another Soda process created it first. Use its id, so both runs report one install.
@@ -91,6 +90,26 @@ def _dump(yaml: YAML, config: dict) -> str:
     text = io.StringIO()
     yaml.dump(config, text)
     return text.getvalue()
+
+
+def _create(path: str, text: str) -> None:
+    """Creates ``path`` holding ``text``, complete in one step, so another Soda process never reads it empty. Raises
+    ``FileExistsError`` when ``path`` already exists."""
+    fd, temporary_path = tempfile.mkstemp(dir=os.path.dirname(os.path.abspath(path)), prefix=".config.", suffix=".yml")
+    try:
+        with os.fdopen(fd, "w") as f:
+            f.write(text)
+        try:
+            os.link(temporary_path, path)
+        except FileExistsError:
+            raise
+        except OSError:
+            # shortcut: a file system without hard links gets a plain create, which another first run can read empty.
+            with open(path, "x") as f:
+                f.write(text)
+    finally:
+        with contextlib.suppress(OSError):
+            os.unlink(temporary_path)
 
 
 def _replace(path: str, text: str) -> None:
@@ -140,13 +159,16 @@ def interactive() -> bool:
 
 def soda_packages() -> list[str]:
     """``name==version`` of every installed ``soda`` or ``soda-*`` distribution, names normalized as pip does."""
+    packages = set()
     try:
-        packages = set()
         for dist in distributions():
-            name = re.sub(r"[-_.]+", "-", dist.metadata["Name"] or "").lower()
-            if name == "soda" or name.startswith("soda-"):
-                packages.add(f"{name}=={dist.version}")
-        return sorted(packages)
+            try:
+                name = re.sub(r"[-_.]+", "-", dist.metadata["Name"] or "").lower()
+                if name == "soda" or name.startswith("soda-"):
+                    packages.add(f"{name}=={dist.version}")
+            except Exception:
+                # A broken distribution, such as one an interrupted uninstall left behind, is skipped on its own.
+                continue
     except Exception as e:
         soda_logger.debug(f"Could not list the installed Soda packages for telemetry: {type(e).__name__}")
-        return []
+    return sorted(packages)

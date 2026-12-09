@@ -5,6 +5,7 @@ from __future__ import annotations
 import sys
 import uuid
 from pathlib import Path
+from types import SimpleNamespace
 
 import pytest
 from soda_core.common import env_config_helper
@@ -182,6 +183,49 @@ def test_a_file_another_process_created_first_gives_its_id(config_paths, monkeyp
     monkeypatch.setattr(soda_resource.os.path, "exists", lambda path: False)
 
     assert install_id() == "the-other-process"
+
+
+def test_a_new_config_file_appears_with_its_id_already_in_it(config_paths, monkeypatch):
+    # Another first run that finds the file must never read it empty.
+    seen_when_published = []
+    link = soda_resource.os.link
+
+    def link_and_record(source, target):
+        seen_when_published.append(Path(source).read_text())
+        link(source, target)
+
+    monkeypatch.setattr(soda_resource.os, "link", link_and_record)
+
+    new_id = install_id()
+
+    assert seen_when_published == [f"user_cookie_id: {new_id}\n"]
+    assert config_paths[0].read_text() == f"user_cookie_id: {new_id}\n"
+    assert [p.name for p in config_paths[0].parent.iterdir()] == ["config.yml"]
+
+
+def test_a_file_system_without_hard_links_still_gets_the_id(config_paths, monkeypatch):
+    def no_links(source, target):
+        raise PermissionError("hard links not supported")
+
+    monkeypatch.setattr(soda_resource.os, "link", no_links)
+
+    new_id = install_id()
+
+    assert config_paths[0].read_text() == f"user_cookie_id: {new_id}\n"
+    assert install_id() == new_id
+    assert [p.name for p in config_paths[0].parent.iterdir()] == ["config.yml"]
+
+
+def test_a_broken_distribution_hides_only_itself_from_the_packages(monkeypatch):
+    class Broken:
+        @property
+        def metadata(self):
+            raise KeyError("Name")
+
+    good = SimpleNamespace(metadata={"Name": "Soda_Postgres"}, version="4.0.0")
+    monkeypatch.setattr(soda_resource, "distributions", lambda: [Broken(), good])
+
+    assert soda_resource.soda_packages() == ["soda-postgres==4.0.0"]
 
 
 def test_install_id_with_unwritable_home_and_cwd_goes_to_the_fallback(config_paths):
