@@ -132,7 +132,10 @@ def test_interactive_needs_both_stdin_and_stdout_on_a_terminal(monkeypatch):
 
 
 def test_install_id_is_kept_across_runs(config_paths):
-    assert install_id() == install_id()
+    first = install_id()
+
+    assert _is_uuid(first)
+    assert install_id() == first
 
 
 def test_install_id_reads_v3s_id_and_keeps_every_other_key(config_paths):
@@ -200,7 +203,8 @@ def test_install_id_with_nothing_writable_is_random_and_raises_nothing(config_pa
 
     first, second = install_id(), install_id()
 
-    assert _is_uuid(first) and _is_uuid(second)
+    assert _is_uuid(first)
+    assert _is_uuid(second)
     assert first != second
 
 

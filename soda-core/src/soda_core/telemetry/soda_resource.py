@@ -21,7 +21,8 @@ from soda_core.common.logging_constants import soda_logger
 
 # v3's file and key, so an install that ran v3 keeps its id. Tried in this order: the first that exists is read, the
 # first that can be created is written.
-INSTALL_ID_PATHS: tuple[str, ...] = ("~/.soda/config.yml", ".soda/config.yml", "/tmp/.soda/config.yml")
+# /tmp is v3's last resort, kept so its id is found. A write there swaps in a new file, never edits one in place.
+INSTALL_ID_PATHS: tuple[str, ...] = ("~/.soda/config.yml", ".soda/config.yml", "/tmp/.soda/config.yml")  # NOSONAR
 INSTALL_ID_KEY: str = "user_cookie_id"
 # v3's opt-out in the same file. v3 reads it from the first file that exists, and so does v4.
 V3_OPT_OUT_KEY: str = "send_anonymous_usage_stats"
