@@ -82,7 +82,9 @@ def test_a_canary_in_every_undeclared_field_never_changes_the_fingerprint(cls):
     for field in declared:
         assert field in cls.model_fields, f"{cls.__name__}.{field} is not a field"
         assert cls.model_fields[field].annotation is not SecretStr, f"{cls.__name__}.{field} is a secret"
-        assert "user" not in field and "password" not in field and "token" not in field
+        assert "user" not in field
+        assert "password" not in field
+        assert "token" not in field
 
     located = {field: f"value-of-{field}" for field in declared}
     others = {field: CANARY for field in cls.model_fields if field not in declared}

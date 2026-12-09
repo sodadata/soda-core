@@ -5,7 +5,7 @@ import re
 import threading
 from argparse import SUPPRESS, ArgumentParser, Namespace, _SubParsersAction
 from contextvars import ContextVar
-from typing import TYPE_CHECKING, Any, Optional, Union
+from typing import TYPE_CHECKING, Any, Optional
 
 from opentelemetry.sdk.resources import Resource
 from opentelemetry.sdk.trace import TracerProvider
@@ -13,6 +13,7 @@ from opentelemetry.sdk.trace.export import BatchSpanProcessor
 from opentelemetry.sdk.trace.sampling import ALWAYS_ON
 from opentelemetry.semconv.resource import ResourceAttributes
 from opentelemetry.trace import Span, Tracer
+from opentelemetry.util.types import AttributeValue
 from soda_core.__version__ import SODA_CORE_VERSION
 from soda_core.common.data_source_impl import DataSourceImpl
 from soda_core.common.env_config_helper import EnvConfigHelper
@@ -107,7 +108,7 @@ class SodaTelemetry:
             provider.add_span_processor(BatchSpanProcessor(otlp_exporter))
         return provider
 
-    def set_attribute(self, key: str, value: Union[str, bool, int]) -> None:
+    def set_attribute(self, key: str, value: AttributeValue) -> None:
         """Set an attribute on the open Soda span. Does nothing when no Soda span is open."""
         span = current_soda_span.get()
         if span is not None:
