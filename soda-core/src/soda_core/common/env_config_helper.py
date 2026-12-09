@@ -11,7 +11,7 @@ from soda_core.common.utils import strtobool
 logger: logging.Logger = soda_logger
 
 # The telemetry variables whose unrecognised value was already reported, so each is reported once per process.
-_reported_telemetry_values: set[tuple[str, str]] = set()
+_reported_telemetry_variables: set[str] = set()
 
 
 def _telemetry_switch(name: str, default: bool, unrecognised: bool) -> bool:
@@ -24,8 +24,8 @@ def _telemetry_switch(name: str, default: bool, unrecognised: bool) -> bool:
     try:
         return bool(strtobool(value))
     except ValueError:
-        if (name, value) not in _reported_telemetry_values:
-            _reported_telemetry_values.add((name, value))
+        if name not in _reported_telemetry_variables:
+            _reported_telemetry_variables.add(name)
             logger.warning(f"{name}={value!r} is not true or false. Soda reads it as {str(unrecognised).lower()}.")
         return unrecognised
 

@@ -26,7 +26,7 @@ UNRECOGNISED_READS_AS: dict[str, bool] = {
 
 @pytest.fixture(autouse=True)
 def nothing_reported_yet(monkeypatch):
-    monkeypatch.setattr(env_config_helper, "_reported_telemetry_values", set())
+    monkeypatch.setattr(env_config_helper, "_reported_telemetry_variables", set())
 
 
 @pytest.mark.parametrize("name", SWITCHES)
