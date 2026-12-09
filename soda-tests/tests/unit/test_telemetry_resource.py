@@ -7,6 +7,7 @@ import uuid
 from pathlib import Path
 
 import pytest
+from soda_core.common import env_config_helper
 from soda_core.telemetry import soda_resource
 from soda_core.telemetry.soda_resource import environment, install_id
 from soda_core.telemetry.soda_telemetry import SodaTelemetry
@@ -34,8 +35,8 @@ def config_paths(tmp_path: Path, monkeypatch) -> list[Path]:
     monkeypatch.setenv("HOME", str(home))
     monkeypatch.chdir(cwd)
     monkeypatch.setattr(
-        soda_resource,
-        "INSTALL_ID_PATHS",
+        env_config_helper,
+        "SODA_CONFIG_PATHS",
         ("~/.soda/config.yml", ".soda/config.yml", str(fallback / ".soda" / "config.yml")),
     )
     return [home / ".soda" / "config.yml", cwd / ".soda" / "config.yml", fallback / ".soda" / "config.yml"]

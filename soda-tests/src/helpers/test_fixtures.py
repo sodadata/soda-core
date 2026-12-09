@@ -9,6 +9,7 @@ from helpers.data_source_test_helper import DataSourceTestHelper
 from opentelemetry.sdk.trace import TracerProvider
 from opentelemetry.sdk.trace.export import SimpleSpanProcessor
 from opentelemetry.sdk.trace.export.in_memory_span_exporter import InMemorySpanExporter
+from soda_core.common.env_config_helper import EnvConfigHelper
 from soda_core.common.logs import Logs
 from soda_core.telemetry.soda_telemetry import SodaTelemetry
 
@@ -48,7 +49,7 @@ def telemetry_spans(monkeypatch) -> InMemorySpanExporter:
     """Telemetry on, and the spans Soda records in this test, in memory. Read them with ``get_finished_spans()``."""
     monkeypatch.setenv("SODA_CORE_TELEMETRY_ENABLED", "true")
     # A developer's own v3 opt-out in ~/.soda/config.yml must not turn these tests off.
-    monkeypatch.setattr("soda_core.telemetry.soda_telemetry.v3_opted_out", lambda: False)
+    monkeypatch.setattr(EnvConfigHelper, "v3_telemetry_opted_out", property(lambda self: False))
     exporter = InMemorySpanExporter()
     provider = TracerProvider()
     provider.add_span_processor(SimpleSpanProcessor(exporter))
