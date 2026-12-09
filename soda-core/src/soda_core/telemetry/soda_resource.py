@@ -16,16 +16,11 @@ import uuid
 from importlib.metadata import distributions
 
 from ruamel.yaml import YAML
-from soda_core.common.env_config_helper import EnvConfigHelper
+from soda_core.common.env_config_helper import EnvConfigHelper, soda_config_paths
 from soda_core.common.logging_constants import soda_logger
 
-# v3's file and key, so an install that ran v3 keeps its id. Tried in this order: the first that exists is read, the
-# first that can be created is written.
-# /tmp is v3's last resort, kept so its id is found. A write there swaps in a new file, never edits one in place.
-INSTALL_ID_PATHS: tuple[str, ...] = ("~/.soda/config.yml", ".soda/config.yml", "/tmp/.soda/config.yml")  # NOSONAR
+# v3's key for the install id, in the config file v3 and v4 share. See ``SODA_CONFIG_PATHS``.
 INSTALL_ID_KEY: str = "user_cookie_id"
-# v3's opt-out in the same file. v3 reads it from the first file that exists, and so does v4.
-V3_OPT_OUT_KEY: str = "send_anonymous_usage_stats"
 
 CI_VARIABLES: tuple[str, ...] = ("TF_BUILD", "JENKINS_URL", "CODEBUILD_BUILD_ID", "TEAMCITY_VERSION")
 
@@ -50,27 +45,9 @@ def install_id() -> str:
         return str(uuid.uuid4())
 
 
-def v3_opted_out() -> bool:
-    """True when the first config file that exists says ``send_anonymous_usage_stats: false``. Never raises."""
-    try:
-        for path in _config_paths():
-            if os.path.exists(path):
-                with open(path) as f:
-                    config = YAML().load(f)
-                return isinstance(config, dict) and config.get(V3_OPT_OUT_KEY) is False
-    except Exception as e:
-        soda_logger.debug(f"Could not read the v3 telemetry opt-out: {type(e).__name__}")
-    return False
-
-
-def _config_paths() -> list[str]:
-    # An unresolved ~ means no home directory. Skip it rather than create a folder named ~.
-    return [p for p in (os.path.expanduser(p) for p in INSTALL_ID_PATHS) if not p.startswith("~")]
-
-
 def _read_or_create_install_id() -> str:
     yaml = YAML()
-    paths = _config_paths()
+    paths = soda_config_paths()
     for path in paths:
         if os.path.exists(path):
             return _install_id_in(yaml, path)

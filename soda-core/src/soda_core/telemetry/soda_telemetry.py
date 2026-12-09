@@ -17,7 +17,7 @@ from soda_core.common.logging_constants import soda_logger
 from soda_core.contracts.contract_verification import ContractVerificationSessionResult
 from soda_core.contracts.impl.scope import count_scopes_and_checks
 from soda_core.telemetry.soda_exporter import SodaConsoleSpanExporter, SodaOTLPSpanExporter
-from soda_core.telemetry.soda_resource import resource_attributes, v3_opted_out
+from soda_core.telemetry.soda_resource import resource_attributes
 
 if TYPE_CHECKING:
     from soda_core.contracts.impl.contract_yaml import ContractYaml
@@ -50,7 +50,8 @@ class SodaTelemetry:
     def enabled(self) -> bool:
         """Read on every call, so the opt-out applies whenever it is set. v3's opt-out in ~/.soda/config.yml counts
         too, since v3 and v4 share that file."""
-        return EnvConfigHelper().soda_core_telemetry_enabled and not v3_opted_out()
+        env = EnvConfigHelper()
+        return env.soda_core_telemetry_enabled and not env.v3_telemetry_opted_out
 
     @property
     def tracer(self) -> Tracer:
