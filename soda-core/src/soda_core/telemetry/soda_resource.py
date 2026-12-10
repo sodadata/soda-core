@@ -8,7 +8,6 @@ from __future__ import annotations
 import contextlib
 import io
 import os
-import re
 import stat
 import sys
 import tempfile
@@ -18,6 +17,7 @@ from importlib.metadata import distributions
 from ruamel.yaml import YAML
 from soda_core.common.env_config_helper import EnvConfigHelper, soda_config_paths
 from soda_core.common.logging_constants import soda_logger
+from soda_core.telemetry.plugin_distributions import is_soda_package, normalized_name
 
 # v3's key for the install id, in the config file v3 and v4 share. See ``SODA_CONFIG_PATHS``.
 INSTALL_ID_KEY: str = "user_cookie_id"
@@ -163,8 +163,8 @@ def soda_packages() -> list[str]:
     try:
         for dist in distributions():
             try:
-                name = re.sub(r"[-_.]+", "-", dist.metadata["Name"] or "").lower()
-                if name == "soda" or name.startswith("soda-"):
+                name = normalized_name(dist.metadata["Name"] or "")
+                if is_soda_package(name):
                     packages.add(f"{name}=={dist.version}")
             except Exception:
                 # A broken distribution, such as one an interrupted uninstall left behind, is skipped on its own.

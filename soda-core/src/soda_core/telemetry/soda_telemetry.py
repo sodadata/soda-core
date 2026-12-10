@@ -20,6 +20,7 @@ from soda_core.common.env_config_helper import EnvConfigHelper
 from soda_core.common.logging_constants import soda_logger
 from soda_core.contracts.contract_verification import ContractVerificationSessionResult
 from soda_core.contracts.impl.scope import count_scopes_and_checks
+from soda_core.telemetry import plugin_distributions
 from soda_core.telemetry.soda_exporter import SodaConsoleSpanExporter, SodaOTLPSpanExporter
 from soda_core.telemetry.soda_resource import resource_attributes
 
@@ -148,6 +149,8 @@ class SodaTelemetry:
         position in the legacy list."""
         if current_soda_span.get() is None:
             return
+        for data_source in data_sources:
+            plugin_distributions.used("data_source", data_source.type_name)
         pairs = [
             (self.data_source_fingerprint(data_source), self.data_source_fingerprint(data_source, legacy=True))
             for data_source in data_sources
