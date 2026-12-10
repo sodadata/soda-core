@@ -306,12 +306,13 @@
                                                                     "type": "string"
                                                                 },
                                                                 "valid_values": {
-                                                                    "description": "A list of valid values. Only supports all strings or all numbers. Implies an invalid_count check in Soda.",
+                                                                    "description": "A list of valid values. Supports strings, numbers or booleans. Implies an invalid_count check in Soda.",
                                                                     "type": "array",
                                                                     "items": {
                                                                         "type": [
                                                                             "number",
-                                                                            "string"
+                                                                            "string",
+                                                                            "boolean"
                                                                         ]
                                                                     }
                                                                 },
@@ -334,12 +335,13 @@
                                                                     }
                                                                 },
                                                                 "invalid_values": {
-                                                                    "description": "A list of valid values. Only supports all strings or all numbers. Implies an invalid_count check in Soda.",
+                                                                    "description": "A list of invalid values. Supports strings, numbers or booleans. Implies an invalid_count check in Soda.",
                                                                     "type": "array",
                                                                     "items": {
                                                                         "type": [
                                                                             "number",
-                                                                            "string"
+                                                                            "string",
+                                                                            "boolean"
                                                                         ]
                                                                     }
                                                                 },
