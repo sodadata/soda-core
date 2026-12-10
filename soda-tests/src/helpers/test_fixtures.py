@@ -6,7 +6,11 @@ from typing import Optional
 import pytest
 from dotenv import load_dotenv
 from helpers.data_source_test_helper import DataSourceTestHelper
+from opentelemetry.sdk.trace import TracerProvider
+from opentelemetry.sdk.trace.export import SimpleSpanProcessor
+from opentelemetry.sdk.trace.export.in_memory_span_exporter import InMemorySpanExporter
 from soda_core.common.logs import Logs
+from soda_core.telemetry.soda_telemetry import SodaTelemetry
 
 project_root_dir = os.path.abspath(os.path.join(os.path.dirname(__file__), "..", "..", ".."))
 load_dotenv(os.path.join(project_root_dir, ".env"), override=False)
@@ -37,6 +41,20 @@ def env_vars() -> dict:
     yield os.environ
     os.environ.clear()
     os.environ.update(original_env_vars)
+
+
+@pytest.fixture
+def telemetry_spans(monkeypatch) -> InMemorySpanExporter:
+    """Telemetry on, and the spans Soda records in this test, in memory. Read them with ``get_finished_spans()``."""
+    monkeypatch.setenv("SODA_CORE_TELEMETRY_ENABLED", "true")
+    exporter = InMemorySpanExporter()
+    provider = TracerProvider()
+    provider.add_span_processor(SimpleSpanProcessor(exporter))
+    SodaTelemetry().use_tracer_provider(provider)
+    try:
+        yield exporter
+    finally:
+        SodaTelemetry().use_tracer_provider(None)
 
 
 @pytest.fixture(scope="function")

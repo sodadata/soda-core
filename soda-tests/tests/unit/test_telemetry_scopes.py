@@ -1,24 +1,14 @@
-"""Telemetry counts of scopes and scoped checks on verify, test and publish.
-
-``SodaTelemetry`` is a process singleton and OpenTelemetry keeps the first global tracer provider, so the span tests
-run each command in a child process with telemetry test mode on. The child imports the API module first, which sets
-up telemetry, then calls the API, which opens its own span, and prints the spans the memory exporter recorded.
-"""
+"""Telemetry counts of scopes and scoped checks on verify, test and publish."""
 
 from __future__ import annotations
 
-import inspect
 import json
-import os
-import subprocess
-import sys
 from datetime import datetime, timezone
 from pathlib import Path
 from types import SimpleNamespace
 
 import duckdb
 import pytest
-import soda_core
 from soda_core.check_collections.base import CheckCollectionResult
 from soda_core.common.yaml import ContractYamlSource
 from soda_core.contracts.api import publish_api
@@ -136,33 +126,20 @@ SPAN_NAMES: dict[str, str] = {
     "test": "soda_core.contracts.api.test_api.test_contract",
     "publish": "soda_core.contracts.api.publish_api.publish_contract",
 }
-OUTPUT_PREFIX: str = "TELEMETRY_TEST_OUTPUT "
 
-# Runs one command per contract and prints the spans each call sent.
-CHILD_SCRIPT: str = """
-import inspect
-import json
-import sys
 
-arguments = json.loads(sys.argv[1])
-command = arguments["command"]
+def _run(command: str, contract_file_path: str, paths: dict[str, str], monkeypatch):
+    if command == "verify":
+        from soda_core.contracts.api.verify_api import verify_contract_locally
 
-if command == "verify":
-    from soda_core.contracts.api.verify_api import verify_contract_locally
-
-    def run(contract_file_path):
         return verify_contract_locally(
-            data_source_file_path=arguments["data_source_file_path"], contract_file_path=contract_file_path
+            data_source_file_path=paths["data_source"], contract_file_path=contract_file_path
         )
+    if command == "test":
+        from soda_core.contracts.api.test_api import test_contract
 
-elif command == "test":
-    from soda_core.contracts.api.test_api import test_contract
-
-    def run(contract_file_path):
         return test_contract(contract_file_path=contract_file_path)
 
-else:
-    from soda_core.contracts.api.publish_api import publish_contract
     from helpers.mock_soda_cloud import MockHttpMethod, MockResponse, MockSodaCloud
     from soda_core.common.soda_cloud import SodaCloud
 
@@ -181,35 +158,14 @@ else:
             ]
         )
 
-    SodaCloud.from_yaml_source = classmethod(from_yaml_source)
-
-    def run(contract_file_path):
-        return publish_contract(contract_file_path, arguments["soda_cloud_file_path"])
+    monkeypatch.setattr(SodaCloud, "from_yaml_source", classmethod(from_yaml_source))
+    return publish_api.publish_contract(contract_file_path, paths["soda_cloud"])
 
 
-import soda_core
-from soda_core.telemetry.memory_span_exporter import MemorySpanExporter
-
-
-def describe(result):
-    if result is None:
-        return None
+def _describe(result):
     if not hasattr(result, "contract_verification_results"):
         return {"errors": result.logs.get_errors(), "published": len(result.items)}
     return {"errors": result.get_errors()}
-
-
-outputs = []
-for contract_file_path in arguments["contract_file_paths"]:
-    spans_before = len(MemorySpanExporter.get_instance().spans)
-    result = run(contract_file_path)
-    spans = MemorySpanExporter.get_instance().spans[spans_before:]
-    outputs.append(
-        {"span_names": [span.name for span in spans], "attributes": dict(spans[-1].attributes), "result": describe(result)}
-    )
-
-print(arguments["output_prefix"] + json.dumps({"soda_core_file": inspect.getfile(soda_core), "outputs": outputs}))
-"""
 
 
 def _counts(
@@ -288,48 +244,28 @@ def _write_files(directory: Path) -> dict[str, str]:
     return {name: str(path) for name, path in paths.items()}
 
 
-def _run_child(command: str, contract_file_paths: list[str], paths: dict[str, str]) -> dict:
-    """Runs ``command`` in a child process with telemetry test mode on and returns what the child printed."""
-    environment: dict[str, str] = dict(os.environ)
-    environment["SODA_CORE_TELEMETRY_ENABLED"] = "true"
-    environment["SODA_CORE_TELEMETRY_TEST_MODE"] = "true"
-    # The child imports from the same places as this process.
-    environment["PYTHONPATH"] = os.pathsep.join(path for path in sys.path if path)
-    arguments: dict = {
-        "command": command,
-        "contract_file_paths": contract_file_paths,
-        "data_source_file_path": paths.get("data_source"),
-        "soda_cloud_file_path": paths.get("soda_cloud"),
-        "output_prefix": OUTPUT_PREFIX,
-    }
-    completed = subprocess.run(
-        [sys.executable, "-c", CHILD_SCRIPT, json.dumps(arguments)],
-        env=environment,
-        capture_output=True,
-        text=True,
-        timeout=300,
-    )
-    assert completed.returncode == 0, completed.stderr
-    output_lines: list[str] = [line for line in completed.stdout.splitlines() if line.startswith(OUTPUT_PREFIX)]
-    assert len(output_lines) == 1, completed.stdout + completed.stderr
-    child_output: dict = json.loads(output_lines[0][len(OUTPUT_PREFIX) :])
-    assert child_output["soda_core_file"] == inspect.getfile(soda_core)
-    return child_output
-
-
 def _result_attributes(attributes: dict) -> dict:
     return {key: value for key, value in attributes.items() if key.startswith("result__")}
 
 
 @pytest.mark.parametrize("command", ["verify", "test", "publish"])
-def test_span_carries_scope_counts(tmp_path, command):
+def test_span_carries_scope_counts(tmp_path, command, telemetry_spans, monkeypatch):
     paths: dict[str, str] = _write_files(tmp_path)
 
-    child_output = _run_child(
-        command=command, contract_file_paths=[paths["scoped_contract"], paths["unscoped_contract"]], paths=paths
-    )
+    outputs: list[dict] = []
+    for contract_file_path in (paths["scoped_contract"], paths["unscoped_contract"]):
+        telemetry_spans.clear()
+        result = _run(command, contract_file_path, paths, monkeypatch)
+        spans = telemetry_spans.get_finished_spans()
+        outputs.append(
+            {
+                "span_names": [span.name for span in spans],
+                "attributes": dict(spans[-1].attributes),
+                "result": _describe(result),
+            }
+        )
 
-    scoped_output, unscoped_output = child_output["outputs"]
+    scoped_output, unscoped_output = outputs
     expected_scoped, expected_unscoped = EXPECTED_RESULT_ATTRIBUTES[command]
     assert scoped_output["span_names"] == [SPAN_NAMES[command]]
     assert _result_attributes(scoped_output["attributes"]) == expected_scoped
