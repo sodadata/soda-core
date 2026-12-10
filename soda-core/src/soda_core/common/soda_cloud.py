@@ -63,6 +63,7 @@ from soda_core.contracts.contract_verification import (
 )
 from soda_core.contracts.impl.check_selector import CheckSelector
 from soda_core.contracts.impl.contract_yaml import ContractYaml
+from soda_core.telemetry.soda_telemetry import SodaTelemetry
 
 logger: logging.Logger = soda_logger
 
@@ -1782,7 +1783,10 @@ class SodaCloud:
         while True:
             attempts += 1
             response: Response = self._http_post(
-                url=url, headers=self.headers, json=request_body, request_log_name=request_log_name
+                url=url,
+                headers=self._command_headers(request_body),
+                json=request_body,
+                request_log_name=request_log_name,
             )
             if response.status_code != 429:
                 if attempts > 1 and response.ok:
@@ -1804,6 +1808,13 @@ class SodaCloud:
             logger.info(f"Soda Cloud is busy, sending {request_log_name} again in {wait_seconds:.1f}s")
             sleep(wait_seconds)
             waited_seconds += wait_seconds
+
+    def _command_headers(self, request_body: dict) -> dict[str, str]:
+        """The results upload also carries the usage telemetry's data source fingerprints, so Soda Cloud can link
+        them to the organization. Nothing else does, and nothing with telemetry off."""
+        if request_body.get("type") != "sodaCoreInsertScanResults":
+            return self.headers
+        return self.request_headers(SodaTelemetry().data_source_fingerprints_header())
 
     def _http_post(self, request_log_name: str = None, **kwargs) -> Response:
         return requests.post(**kwargs)
