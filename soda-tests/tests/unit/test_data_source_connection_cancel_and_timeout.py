@@ -1,4 +1,5 @@
 """DataSourceConnection.cancel_running_query and set_query_timeout: the base behaviour every data source inherits."""
+
 from __future__ import annotations
 
 import threading
