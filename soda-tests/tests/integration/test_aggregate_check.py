@@ -151,7 +151,7 @@ def test_aggregate_function_avg_length_alt(data_source_test_helper: DataSourceTe
                         must_be_less_than: 2.3
         """,
     )
-    # The platform will generate 'avglength' instead of 'avg_length', check to make sure this is supported
+    # Soda Cloud writes and accepts only 'avg_length'; the engine still runs the older camelCase spelling
     check_result: CheckResult = contract_verification_result.check_results[0]
     result_value = get_diagnostic_value(check_result, "avglength")  # nb avgLength becomes avglength in results
     assert (pytest.approx(result_value) == 2.2) or (result_value == 2)  # some DBs will return ints
