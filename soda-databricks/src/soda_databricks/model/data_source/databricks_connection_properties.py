@@ -1,6 +1,6 @@
 import string
 from abc import ABC
-from typing import Annotated, Any, ClassVar, Dict, Literal, Optional, Union
+from typing import Annotated, Any, ClassVar, Dict, Literal, Optional, Tuple, Union
 
 from pydantic import Discriminator, Field, SecretStr, Tag, field_validator
 from soda_core.model.data_source.data_source_connection_properties import DataSourceConnectionProperties
@@ -32,6 +32,7 @@ class DatabricksSharedConnectionProperties(DatabricksConnectionProperties, ABC):
     field_mapping: ClassVar[Dict[str, str]] = {
         "host": "server_hostname",
     }
+    fingerprint_fields: ClassVar[Tuple[str, ...]] = ("host", "catalog")
 
     def to_connection_kwargs(self) -> dict:
         connection_kwargs = super().to_connection_kwargs()

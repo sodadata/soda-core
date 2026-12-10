@@ -5,7 +5,7 @@ import logging
 import uuid
 from abc import ABC
 from datetime import timezone, tzinfo
-from typing import Literal, Optional, Union
+from typing import ClassVar, Literal, Optional, Tuple, Union
 
 from google.api_core.client_info import ClientInfo
 from google.auth import default, impersonated_credentials
@@ -26,6 +26,8 @@ CONTEXT_AUTHENTICATION_DESCRIPTION = "Use context authentication"
 
 
 class BigQueryConnectionProperties(DataSourceConnectionProperties, ABC):
+    fingerprint_fields: ClassVar[Tuple[str, ...]] = ("project_id",)
+
     project_id: Optional[str] = Field(None, description="BigQuery project ID")
     storage_project_id: Optional[str] = Field(None, description="BigQuery storage project ID")
     location: Optional[str] = Field(None, description="BigQuery location")
