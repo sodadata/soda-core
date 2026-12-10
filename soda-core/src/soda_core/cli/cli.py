@@ -71,7 +71,7 @@ def execute() -> None:
 
         args = cli_parser.parse_args()
 
-        soda_telemetry.ingest_cli_arguments(vars(args))
+        soda_telemetry.ingest_cli_arguments(cli_parser, args)
 
         if len(sys.argv) == 1:
             cli_parser.print_help()

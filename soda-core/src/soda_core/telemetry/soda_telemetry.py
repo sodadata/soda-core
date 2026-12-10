@@ -1,6 +1,6 @@
 import platform
 import threading
-import types
+from argparse import SUPPRESS, ArgumentParser, Namespace, _SubParsersAction
 from contextvars import ContextVar
 from typing import TYPE_CHECKING, Any, Optional, Union
 
@@ -111,9 +111,11 @@ class SodaTelemetry:
     def get_datasource_hash(data_source: DataSourceImpl):
         return data_source.generate_safe_hash()
 
-    def ingest_cli_arguments(self, args: dict[str, Any]) -> None:
-        for key, value in args.items():
-            self.set_attribute(f"cli__{key}", self.__serialize_arg_value(value))
+    def ingest_cli_arguments(self, parser: ArgumentParser, args: Namespace) -> None:
+        """Which flags the command got, with the value of switches, choices and numbers, and a count for the rest."""
+        if current_soda_span.get() is None:
+            return
+        self.set_attributes(describe_cli_arguments(parser, args))
 
     def ingest_contract_verification_session_result(
         self, contract_verification_session_result: ContractVerificationSessionResult
@@ -156,12 +158,65 @@ class SodaTelemetry:
             }
         )
 
-    def __serialize_arg_value(self, value):
-        if isinstance(value, types.FunctionType):
-            return f"{value.__module__}.{value.__qualname__}"
-        elif callable(value):
-            return f"{type(value).__name__}::{getattr(value, '__name__', repr(value))}"
-        elif value is None:
-            return ""
+
+def describe_cli_arguments(parser: ArgumentParser, args: Namespace) -> dict[str, Any]:
+    """The telemetry attributes of a parsed command line, read from the parser of the command that ran.
+
+    ``cli__<dest>`` is a subcommand's name, or a flag's value when it is a bool, an int typed flag, or one of a
+    flag's ``choices``. An int is sent as given, so a number the user typed, such as a request number, goes too. Every
+    other flag sends only ``cli__<dest>__count``, how many values it got, so no free text is sent. ``cli__flags`` names
+    the flags given. Plugin commands, added to the same parser tree, get the same treatment.
+    """
+    attributes: dict[str, Any] = {}
+    flags: list[str] = []
+    current: Optional[ArgumentParser] = parser
+    while current is not None:
+        subcommands = _describe_flags(current, args, attributes, flags)
+        current = _chosen_subcommand(subcommands, args, attributes)
+    attributes["cli__flags"] = flags
+    return attributes
+
+
+def _describe_flags(
+    parser: ArgumentParser, args: Namespace, attributes: dict[str, Any], flags: list[str]
+) -> Optional[_SubParsersAction]:
+    """Adds the flags given at one level of the parser tree to ``attributes`` and ``flags``, and returns that level's
+    subcommands, if it has any."""
+    subcommands: Optional[_SubParsersAction] = None
+    for action in parser._actions:
+        if isinstance(action, _SubParsersAction):
+            subcommands = action
+            continue
+        if action.default is SUPPRESS:
+            continue
+        value = getattr(args, action.dest, None)
+        # shortcut: a flag given its default value, like -btm 60, reads as not given. Read sys.argv if that matters.
+        if value == action.default:
+            continue
+        flags.append(action.dest)
+        if _is_soda_defined(action, value):
+            attributes[f"cli__{action.dest}"] = value
         else:
-            return value
+            attributes[f"cli__{action.dest}__count"] = len(value) if isinstance(value, list) else 1
+    return subcommands
+
+
+def _chosen_subcommand(
+    subcommands: Optional[_SubParsersAction], args: Namespace, attributes: dict[str, Any]
+) -> Optional[ArgumentParser]:
+    """The parser of the subcommand that ran, named in ``attributes``. None when this level has no subcommand."""
+    if subcommands is None:
+        return None
+    chosen = getattr(args, subcommands.dest, None)
+    if chosen not in subcommands.choices:
+        return None
+    attributes[f"cli__{subcommands.dest}"] = chosen
+    return subcommands.choices[chosen]
+
+
+def _is_soda_defined(action, value: Any) -> bool:
+    if isinstance(value, bool):
+        return True
+    if action.type is int and isinstance(value, int):
+        return True
+    return action.choices is not None and isinstance(value, str) and value in action.choices
