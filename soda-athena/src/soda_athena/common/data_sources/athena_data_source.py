@@ -39,7 +39,7 @@ from soda_core.common.sql_ast import (
     UPSERT_VIA_SELECT,
     seconds_per_time_bucket,
 )
-from soda_core.common.sql_dialect import SqlDialect
+from soda_core.common.sql_dialect import SqlDialect, UnwrappedQualifiedName
 
 logger: logging.Logger = soda_logger
 
@@ -211,7 +211,11 @@ class AthenaSqlDialect(SqlDialect, sqlglot_dialect="athena"):
 
     def quote_for_ddl(self, identifier: Optional[str]) -> Optional[str]:
         """Athena DDL uses Hive parser (backticks) while DML uses Trino parser (double quotes)."""
-        return f"`{identifier}`" if isinstance(identifier, str) and len(identifier) > 0 else None
+        if not isinstance(identifier, str) or len(identifier) == 0:
+            return None
+        if isinstance(identifier, UnwrappedQualifiedName):
+            return f"`{identifier}`"
+        return "`" + identifier.replace("`", "``") + "`"
 
     def _normalize_dataset_prefix(self, dataset_prefix: Optional[list[Optional[str]]]) -> list[Optional[str]]:
         """Adapt _collapse_athena_prefixes to the [catalog, schema] list shape the base dialect expects."""
@@ -301,7 +305,7 @@ class AthenaSqlDialect(SqlDialect, sqlglot_dialect="athena"):
         raise NotImplementedError()
 
     def quote_column(self, column_name: str) -> str:
-        return f'"{column_name}"'
+        return self.quote_default(column_name)
 
     def _build_column_sql(self, column: COLUMN) -> str:
         table_alias_sql: str = f"{self.quote_default(column.table_alias)}." if column.table_alias else ""
