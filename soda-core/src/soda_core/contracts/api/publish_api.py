@@ -7,10 +7,16 @@ soda_telemetry = SodaTelemetry()
 
 
 @soda_trace
-def publish_contract(contract_file_path: str, soda_cloud_file_path: str) -> ContractPublicationResultList:
+def publish_contract(
+    contract_file_path: str, soda_cloud_file_path: str, use_env_vars: bool = False
+) -> ContractPublicationResultList:
     contract_publication_builder = ContractPublication.builder()
 
     contract_publication_builder.with_contract_yaml_file(contract_file_path)
+    if use_env_vars:
+        # The contract is published as written. This only lets the check that precedes it resolve ${env.NAME}.
+        for contract_yaml_source in contract_publication_builder.contract_yaml_sources:
+            contract_yaml_source.use_env_vars = True
     contract_publication_builder.with_soda_cloud_yaml_file(soda_cloud_file_path)
 
     contract_publication: ContractPublication = contract_publication_builder.build()

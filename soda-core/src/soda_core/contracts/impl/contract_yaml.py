@@ -102,8 +102,11 @@ class ContractYaml(CheckCollectionYaml):
             if f_convert_str_to_datetime(now_value) is None:
                 logger.error(f"Variable 'NOW' must be a correct ISO 8601 timestamp format: {now_value}")
 
+        # ${env.*} stays unresolved, with an error, unless the caller opted in with use_env_vars.
         self.yaml_source.resolve_on_read_value(
-            resolved_variable_values=self.resolved_variable_values, soda_values=soda_variable_values, use_env_vars=True
+            resolved_variable_values=self.resolved_variable_values,
+            soda_values=soda_variable_values,
+            use_env_vars=self.yaml_source.use_env_vars,
         )
 
         self.dataset = self.yaml_object.read_dataset_identifier("dataset")

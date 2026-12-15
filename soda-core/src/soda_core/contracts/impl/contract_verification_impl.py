@@ -270,6 +270,7 @@ class ContractVerificationSessionImpl:
         logs: Optional[Logs] = None,
         execution_dataset: Optional[str] = None,
         publish_schema_metadata: Optional[bool] = None,
+        use_env_vars: bool = False,
         **kwargs,
     ):
         # Backwards-compat: accept the legacy "agent" kwarg names. Optional[T] = None +
@@ -342,6 +343,15 @@ class ContractVerificationSessionImpl:
                 "execution_dataset and publish_schema_metadata=False work only for a local verification, not on a "
                 "runner"
             )
+        if use_env_vars:
+            if soda_cloud_use_runner:
+                raise InvalidArgumentException(
+                    "use_env_vars works only for a local verification, not on a runner: the environment variables "
+                    "of this process are not those of the runner"
+                )
+            # ContractYaml reads this from its source when it parses the contract.
+            for contract_yaml_source in contract_yaml_sources:
+                contract_yaml_source.use_env_vars = True
         if soda_cloud_use_runner:
             contract_verification_results: list[ContractVerificationResult] = cls._execute_on_runner(
                 contract_yaml_sources=contract_yaml_sources,

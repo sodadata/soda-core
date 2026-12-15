@@ -2,8 +2,17 @@
 Unit tests for YAML variable parsing and resolution.
 """
 
+import pytest
+from helpers.test_functions import dedent_and_strip
 from helpers.yaml_parsing_helpers import parse_contract
+from soda_core.cli.exit_codes import ExitCode
+from soda_core.cli.handlers.contract import handle_test_contract
+from soda_core.common.exceptions import InvalidArgumentException
 from soda_core.common.logs import Logs
+from soda_core.common.yaml import ContractYamlSource
+from soda_core.contracts.api import test_contract as validate_contract  # not a test of this module
+from soda_core.contracts.contract_verification import ContractVerificationSession
+from soda_core.contracts.impl.contract_yaml import ContractYaml
 
 
 def test_variables_in_dataset_name():
@@ -120,18 +129,104 @@ def test_required_variable_without_value_logs_error():
         logs.close()
 
 
-def test_variables_env_resolution(env_vars: dict):
-    """Test that environment variables are resolved when use_env_vars=True."""
+_ENV_FILTER_CONTRACT = """
+    dataset: ds/db/schema/table
+    filter: "status = '${env.MY_VAR}'"
+    columns:
+      - name: id
+        data_type: integer
+"""
+
+
+def _parse_contract_with_env_vars(yaml_str: str, use_env_vars: bool) -> ContractYaml:
+    contract_yaml_source = ContractYamlSource.from_str(yaml_str=dedent_and_strip(yaml_str))
+    contract_yaml_source.use_env_vars = use_env_vars
+    return ContractYaml.parse(yaml_source=contract_yaml_source, provided_variable_values={})
+
+
+def test_variables_env_not_resolved_by_default(env_vars: dict):
+    """A contract cannot read the environment of the process verifying it unless the caller opts in."""
+    env_vars["MY_VAR"] = "test_value"
+
+    logs = Logs()
+    try:
+        contract_yaml = parse_contract(_ENV_FILTER_CONTRACT)
+
+        assert contract_yaml.filter == "status = '${env.MY_VAR}'"
+        error_str = logs.get_errors_str()
+        assert "Environment variable 'MY_VAR' will not be resolved" in error_str
+        assert "--use-env-vars" in error_str
+        assert "use_env_vars=True" in error_str
+        assert "test_value" not in error_str
+    finally:
+        logs.close()
+
+
+def test_variables_env_resolution_when_enabled(env_vars: dict):
+    """use_env_vars turns ${env.*} resolution in contract fields on."""
+    env_vars["MY_VAR"] = "test_value"
+
+    logs = Logs()
+    try:
+        contract_yaml = _parse_contract_with_env_vars(_ENV_FILTER_CONTRACT, use_env_vars=True)
+
+        assert contract_yaml.filter == "status = 'test_value'"
+        assert not logs.has_errors
+    finally:
+        logs.close()
+
+
+def test_variable_default_never_resolves_env(env_vars: dict):
+    """use_env_vars covers contract fields only: a variable default still cannot read the environment."""
     env_vars["MY_VAR"] = "test_value"
 
     yaml_str = """
         dataset: ds/db/schema/table
-        filter: "status = '${env.MY_VAR}'"
+        variables:
+          status:
+            default: ${env.MY_VAR}
+        filter: "status = '${var.status}'"
         columns:
           - name: id
             data_type: integer
     """
-    contract_yaml = parse_contract(yaml_str)
+    logs = Logs()
+    try:
+        contract_yaml = _parse_contract_with_env_vars(yaml_str, use_env_vars=True)
 
-    # Environment variables are resolved when parsing the contract
-    assert contract_yaml.filter == "status = 'test_value'"
+        assert "test_value" not in contract_yaml.filter
+        assert "Environment variable 'MY_VAR' will not be resolved" in logs.get_errors_str()
+    finally:
+        logs.close()
+
+
+def _write_env_contract(tmp_path) -> str:
+    contract_path = tmp_path / "contract.yml"
+    contract_path.write_text(dedent_and_strip(_ENV_FILTER_CONTRACT))
+    return str(contract_path)
+
+
+def test_test_contract_resolves_env_only_with_use_env_vars(env_vars: dict, tmp_path):
+    env_vars["MY_VAR"] = "test_value"
+    contract_file_path = _write_env_contract(tmp_path)
+
+    assert validate_contract(contract_file_path=contract_file_path).has_errors
+    assert not validate_contract(contract_file_path=contract_file_path, use_env_vars=True).has_errors
+
+
+def test_cli_test_contract_resolves_env_only_with_flag(env_vars: dict, tmp_path):
+    env_vars["MY_VAR"] = "test_value"
+    contract_file_path = _write_env_contract(tmp_path)
+
+    assert handle_test_contract(contract_file_path, {}) == ExitCode.LOG_ERRORS
+    assert handle_test_contract(contract_file_path, {}, use_env_vars=True) == ExitCode.OK
+
+
+def test_use_env_vars_is_refused_on_a_runner(tmp_path):
+    """The runner has its own environment, so resolving against this process would verify another contract."""
+    with pytest.raises(InvalidArgumentException, match="use_env_vars works only for a local verification"):
+        ContractVerificationSession.execute(
+            contract_yaml_sources=[ContractYamlSource.from_file_path(_write_env_contract(tmp_path))],
+            soda_cloud_use_runner=True,
+            use_env_vars=True,
+        )

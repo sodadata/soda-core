@@ -96,6 +96,9 @@ class YamlSource:
         self.resolve_on_read_variable_values: Optional[dict[str, str]] = None
         self.resolve_on_read_soda_variable_values: Optional[dict[str, str]] = None
         self.resolve_on_read_use_env_vars: bool = True
+        # For a contract: whether ${env.NAME} in its fields resolves against the environment of this process. Off
+        # unless the caller that verifies, tests or publishes the contract asks for it with ``use_env_vars``.
+        self.use_env_vars: bool = False
         # Keys whose values are read as written, never with their variables resolved.
         self.unresolved_keys: set[str] = set()
 
@@ -730,7 +733,8 @@ class VariableResolver:
                 logger.error(
                     msg=(
                         f"Environment variable '{variable}' will not be resolved because environment variables are "
-                        f"not supported inside contract."
+                        f"not supported inside contract. To resolve them in contract fields (never in variable "
+                        f"defaults), pass --use-env-vars on the CLI or use_env_vars=True in the Python API."
                     ),
                     extra={ExtraKeys.LOCATION: location} if location else None,
                 )
