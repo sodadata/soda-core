@@ -46,6 +46,7 @@ from soda_core.contracts.impl.contract_yaml import (
 )
 from soda_core.contracts.impl.diagnostics_warehouse_files import DiagnosticsWarehouseFiles
 from soda_core.contracts.impl.scope import BASE_SCOPE_KEY, Scope, ScopeHandling, ScopeSupport
+from soda_core.telemetry import plugin_distributions
 from soda_core.telemetry.soda_telemetry import SodaTelemetry
 
 logger: logging.Logger = soda_logger
@@ -1298,6 +1299,7 @@ class CheckImpl:
     def register(cls, check_parser: CheckParser) -> None:
         for check_type_name in check_parser.get_check_type_names():
             cls.check_parsers[check_type_name] = check_parser
+            plugin_distributions.registered("check_type", check_type_name)
 
     @classmethod
     def get_check_type_names(cls) -> list[str]:
@@ -1313,6 +1315,7 @@ class CheckImpl:
         if isinstance(check_yaml.type_name, str):
             check_parser: Optional[CheckParser] = cls.check_parsers.get(check_yaml.type_name)
             if check_parser:
+                plugin_distributions.used("check_type", check_yaml.type_name)
                 check_impl = check_parser.parse_check(
                     contract_impl=contract_impl,
                     column_impl=column_impl,
