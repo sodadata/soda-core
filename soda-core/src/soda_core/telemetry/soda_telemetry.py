@@ -33,7 +33,8 @@ class SodaTelemetry:
     """
 
     ENDPOINT = "https://collect.soda.io/v1/traces"
-    # OTLP's 10 s default, spent twice by its one connection retry, holds each exit for 20 s when the collector is unreachable.
+    # Per connection attempt. One export tries each address the endpoint resolves to, once, so an unreachable collector
+    # holds the exit for this long per address, plus the DNS lookup.
     EXPORT_TIMEOUT_SECONDS = 2
     __instance = None
 
