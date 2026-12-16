@@ -1810,11 +1810,14 @@ class SodaCloud:
             waited_seconds += wait_seconds
 
     def _command_headers(self, request_body: dict) -> dict[str, str]:
-        """The results upload also carries the usage telemetry's data source fingerprints, so Soda Cloud can link
+        """The results upload also carries the data source fingerprints of the results it holds, so Soda Cloud can link
         them to the organization. Nothing else does, and nothing with telemetry off."""
         if request_body.get("type") != "sodaCoreInsertScanResults":
             return self.headers
-        return self.request_headers(SodaTelemetry().data_source_fingerprints_header())
+        data_source_names = [request_body.get("defaultDataSource")] + [
+            check.get("dataSource") for check in request_body.get("checks") or []
+        ]
+        return self.request_headers(SodaTelemetry().data_source_fingerprints_header(data_source_names))
 
     def _http_post(self, request_log_name: str = None, **kwargs) -> Response:
         return requests.post(**kwargs)

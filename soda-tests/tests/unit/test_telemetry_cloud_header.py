@@ -12,7 +12,11 @@ from helpers.mock_soda_cloud import MockSodaCloud
 from soda_core.common.data_source_impl import DataSourceImpl
 from soda_core.common.yaml import ContractYamlSource, DataSourceYamlSource
 from soda_core.contracts.contract_verification import ContractVerificationSession
-from soda_core.telemetry.soda_telemetry import DATA_SOURCE_FINGERPRINTS_HEADER, SodaTelemetry, current_soda_span
+from soda_core.telemetry.soda_telemetry import (
+    DATA_SOURCE_FINGERPRINTS_HEADER,
+    SodaTelemetry,
+    session_data_source_fingerprints,
+)
 from soda_core.telemetry.soda_tracer import soda_trace
 from soda_duckdb.common.data_sources.duckdb_data_source_connection import DuckDBConnectionProperties
 
@@ -43,16 +47,26 @@ def database_path(tmp_path, monkeypatch) -> str:
     return path
 
 
-@soda_trace
-def _verify(database_path: str, mock_cloud: MockSodaCloud):
-    data_source_yaml = f"type: duckdb\nname: test_ds\nconnection:\n  database: {json.dumps(database_path)}\n"
+def _duckdb(name: str, database_path: str) -> DataSourceImpl:
+    data_source_yaml = f"type: duckdb\nname: {name}\nconnection:\n  database: {json.dumps(database_path)}\n"
+    return DataSourceImpl.from_yaml_source(DataSourceYamlSource.from_str(data_source_yaml))
+
+
+def _execute(database_path: str, mock_cloud: MockSodaCloud, *other_data_sources: DataSourceImpl):
     mock_cloud._upload_contract_yaml_file = lambda *args, **kwargs: "file-id"
     return ContractVerificationSession.execute(
         contract_yaml_sources=[ContractYamlSource.from_str(CONTRACT_YAML)],
-        data_source_impls=[DataSourceImpl.from_yaml_source(DataSourceYamlSource.from_str(data_source_yaml))],
+        data_source_impls=[_duckdb("test_ds", database_path), *other_data_sources],
         soda_cloud_impl=mock_cloud,
         soda_cloud_publish_results=True,
     )
+
+
+_verify = soda_trace(_execute)
+
+
+def _fingerprint(database_path: str) -> str:
+    return hashlib.sha256(json.dumps(["duckdb", database_path], sort_keys=True).encode()).hexdigest()
 
 
 def _headers_by_type(mock_cloud: MockSodaCloud) -> dict[str, dict]:
@@ -65,8 +79,36 @@ def test_the_results_upload_of_a_verify_carries_the_fingerprint(database_path, t
 
     _verify(database_path, mock_cloud)
 
-    expected = hashlib.sha256(json.dumps(["duckdb", database_path], sort_keys=True).encode()).hexdigest()
+    expected = _fingerprint(database_path)
     assert _headers_by_type(mock_cloud)["sodaCoreInsertScanResults"][DATA_SOURCE_FINGERPRINTS_HEADER] == expected
+
+
+def test_a_data_source_the_results_do_not_use_is_left_out(database_path, tmp_path, telemetry_spans, monkeypatch):
+    monkeypatch.delenv("SODA_SCAN_ID", raising=False)
+    mock_cloud = MockSodaCloud()
+
+    _verify(database_path, mock_cloud, _duckdb("unused_ds", str(tmp_path / "unused.duckdb")))
+
+    expected = _fingerprint(database_path)
+    assert _headers_by_type(mock_cloud)["sodaCoreInsertScanResults"][DATA_SOURCE_FINGERPRINTS_HEADER] == expected
+
+
+def test_a_later_session_under_the_same_span_sends_only_its_own_fingerprints(
+    database_path, telemetry_spans, monkeypatch
+):
+    monkeypatch.delenv("SODA_SCAN_ID", raising=False)
+    first, second = MockSodaCloud(), MockSodaCloud()
+
+    @soda_trace
+    def command():
+        _execute(database_path, first)
+        monkeypatch.setattr(DuckDBConnectionProperties, "fingerprint_fields", ())
+        _execute(database_path, second)
+
+    command()
+
+    assert DATA_SOURCE_FINGERPRINTS_HEADER in _headers_by_type(first)["sodaCoreInsertScanResults"]
+    assert DATA_SOURCE_FINGERPRINTS_HEADER not in _headers_by_type(second)["sodaCoreInsertScanResults"]
 
 
 def test_no_other_command_carries_the_fingerprint(telemetry_spans):
@@ -74,11 +116,12 @@ def test_no_other_command_carries_the_fingerprint(telemetry_spans):
 
     @soda_trace
     def command():
-        current_soda_span.get().set_attribute("soda.data_source_fingerprints", ["a" * 64])
+        session_data_source_fingerprints.set({"ds": "a" * 64})
+        payload = {"type": "sodaCoreInsertScanResults", "defaultDataSource": "ds"}
         mock_cloud.mark_scan_as_failed(scan_id="scan-id")
-        mock_cloud.insert_scan_data_batch({"type": "sodaCoreInsertScanResults"}, scan_reference="reference")
+        mock_cloud.insert_scan_data_batch(payload, scan_reference="reference")
         mock_cloud.scan_end_async(scan_reference="reference")
-        mock_cloud.insert_scan_results({"type": "sodaCoreInsertScanResults"})
+        mock_cloud.insert_scan_results(payload)
 
     command()
 
@@ -134,11 +177,12 @@ def test_the_header_is_deduplicated_lowercase_hex_and_at_most_32(telemetry_spans
     fingerprints = [f"{i:064x}" for i in range(40)]
     # fingerprints[10] ends in "a", so its uppercase form differs and must be dropped.
     values = [fingerprints[0], fingerprints[0], "NOT-HEX", fingerprints[10].upper(), *fingerprints[1:]]
+    names = [f"ds_{i}" for i in range(len(values))]
 
     @soda_trace
     def command():
-        current_soda_span.get().set_attribute("soda.data_source_fingerprints", values)
-        return SodaTelemetry().data_source_fingerprints_header()
+        session_data_source_fingerprints.set(dict(zip(names, values)))
+        return SodaTelemetry().data_source_fingerprints_header(names)
 
     header = command()[DATA_SOURCE_FINGERPRINTS_HEADER]
 
