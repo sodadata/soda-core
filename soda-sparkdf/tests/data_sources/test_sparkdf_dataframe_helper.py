@@ -33,8 +33,7 @@ def contract_file_path(tmp_path, name) -> str:
 
 def _contract(table: str) -> str:
     # No table backs the dataset, so the checks pass only on the DataFrame's 5 rows.
-    return dedent(
-        f"""
+    return dedent(f"""
         dataset: {DATASET_PREFIX}/{table}
         columns:
           - name: id
@@ -50,8 +49,7 @@ def _contract(table: str) -> str:
                 must_be: 5
           - failed_rows:
               expression: amount < 0
-        """
-    ).strip()
+        """).strip()
 
 
 def _contract_file(tmp_path, table: str) -> str:
@@ -180,9 +178,7 @@ def test_helper_refuses_a_view_it_did_not_register_and_leaves_it(spark, df, data
 
 def test_a_query_check_reads_the_dataframe_through_a_variable(df, data_source, name, tmp_path):
     contract = tmp_path / "query.yml"
-    contract.write_text(
-        dedent(
-            f"""
+    contract.write_text(dedent(f"""
             dataset: {DATASET_PREFIX}/{name}
             variables:
               ORDERS:
@@ -194,9 +190,7 @@ def test_a_query_check_reads_the_dataframe_through_a_variable(df, data_source, n
                   query: SELECT * FROM ${{var.ORDERS}} WHERE amount > 2
                   threshold:
                     must_be: 3
-            """
-        ).strip()
-    )
+            """).strip())
     view: str = dataframe_view_name(contract_file_path=contract)
     assert view == _view(name)
     # No table backs the dataset, so the query finds 3 rows only by reading the DataFrame's view.
