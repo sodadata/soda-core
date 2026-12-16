@@ -3,6 +3,7 @@ from abc import ABC
 from typing import Annotated, Any, ClassVar, Dict, Literal, Optional, Union
 
 from pydantic import Discriminator, Field, SecretStr, Tag, field_validator
+from soda_core.common.logging_constants import soda_logger
 from soda_core.model.data_source.data_source_connection_properties import DataSourceConnectionProperties
 
 # Explicit auth_type discriminator values (Trino/Snowflake/BigQuery style). These literals
@@ -10,7 +11,10 @@ from soda_core.model.data_source.data_source_connection_properties import DataSo
 AUTH_TYPE_TOKEN = "personal-access-token"
 AUTH_TYPE_OAUTH_M2M = "databricks-oauth-m2m"
 AUTH_TYPE_AZURE_SP = "azure-service-principal"
-AUTH_TYPE_AZURE_WORKLOAD_IDENTITY = "azure-workload-identity"
+# Spelled like `authentication: workloadidentity` on SQL Server, Synapse, Fabric and Postgres.
+AUTH_TYPE_AZURE_WORKLOAD_IDENTITY = "workloadidentity"
+# Deprecated: the value soda-core 4.32 and 4.33 accepted. Still parses to the workload identity mode.
+AUTH_TYPE_AZURE_WORKLOAD_IDENTITY_DEPRECATED = "azure-workload-identity"
 
 # The characters azure.identity accepts in a tenant ID: a GUID or a domain name such as contoso.onmicrosoft.com.
 VALID_TENANT_ID_CHARACTERS = frozenset(string.ascii_letters + string.digits + "-.")
@@ -110,7 +114,10 @@ class DatabricksAzureWorkloadIdentity(DatabricksSharedConnectionProperties):
     stored. The connection layer builds a ``credentials_provider``; the identity fields below must NOT be
     emitted as plain ``sql.connect`` kwargs."""
 
-    auth_type: Literal["azure-workload-identity"] = Field(..., description="Auth mode discriminator")
+    auth_type: Literal["workloadidentity", "azure-workload-identity"] = Field(
+        ...,
+        description="Auth mode discriminator; 'azure-workload-identity' is a deprecated alias of 'workloadidentity'",
+    )
     client_id: Optional[str] = Field(
         None, description="Client ID of the managed identity; defaults to AZURE_CLIENT_ID from the pod environment"
     )
@@ -120,6 +127,16 @@ class DatabricksAzureWorkloadIdentity(DatabricksSharedConnectionProperties):
     )
 
     _credential_fields: ClassVar[tuple] = ("client_id", "tenant_id")
+
+    @field_validator("auth_type")
+    @classmethod
+    def _deprecated_auth_type_is_renamed(cls, auth_type: str) -> str:
+        if auth_type == AUTH_TYPE_AZURE_WORKLOAD_IDENTITY_DEPRECATED:
+            soda_logger.warning(
+                f"Databricks auth_type '{AUTH_TYPE_AZURE_WORKLOAD_IDENTITY_DEPRECATED}' is deprecated and will be "
+                f"removed in a future release; use 'auth_type: {AUTH_TYPE_AZURE_WORKLOAD_IDENTITY}' instead."
+            )
+        return AUTH_TYPE_AZURE_WORKLOAD_IDENTITY
 
     @field_validator("client_id")
     @classmethod
@@ -170,6 +187,8 @@ def _discriminate_auth_type(value: Any) -> Optional[str]:
         auth_type = value.get("auth_type")
     else:
         auth_type = getattr(value, "auth_type", None)
+    if auth_type == AUTH_TYPE_AZURE_WORKLOAD_IDENTITY_DEPRECATED:
+        return AUTH_TYPE_AZURE_WORKLOAD_IDENTITY
     return auth_type or AUTH_TYPE_TOKEN
 
 

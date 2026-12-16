@@ -1,4 +1,4 @@
-"""Unit tests for Databricks ``auth_type: azure-workload-identity``.
+"""Unit tests for Databricks ``auth_type: workloadidentity`` (and its deprecated alias ``azure-workload-identity``).
 
 No live database and no Entra: WorkloadIdentityCredential and sql.connect are mocked.
 """
@@ -40,7 +40,7 @@ def infer(connection: dict):
 
 def wif_connection(**extra) -> dict:
     return {
-        "auth_type": "azure-workload-identity",
+        "auth_type": "workloadidentity",
         "host": "https://adb-123.azuredatabricks.net",
         "http_path": "/sql/1.0/warehouses/abc",
         "catalog": "main",
@@ -93,6 +93,23 @@ def test_parses_with_and_without_client_and_tenant_id(extra):
     assert props.tenant_id == extra.get("tenant_id")
 
 
+def test_deprecated_auth_type_parses_to_the_same_mode(caplog):
+    caplog.set_level(logging.WARNING)
+    props = infer(wif_connection(auth_type="azure-workload-identity", client_id="c", tenant_id="t"))
+
+    assert isinstance(props, DatabricksAzureWorkloadIdentity)
+    assert props.auth_type == "workloadidentity"
+    assert props.client_id == "c" and props.tenant_id == "t"
+    assert "'azure-workload-identity' is deprecated" in caplog.text
+    assert "auth_type: workloadidentity" in caplog.text
+
+
+def test_canonical_auth_type_logs_no_deprecation(caplog):
+    caplog.set_level(logging.WARNING)
+    assert infer(wif_connection()).auth_type == "workloadidentity"
+    assert "deprecated" not in caplog.text
+
+
 @pytest.mark.parametrize(
     "leftover",
     [
@@ -125,7 +142,7 @@ def test_unset_env_variable_in_tenant_or_client_id_is_rejected(monkeypatch, fiel
         "type: databricks\n"
         "name: ds\n"
         "connection:\n"
-        "  auth_type: azure-workload-identity\n"
+        "  auth_type: workloadidentity\n"
         "  host: adb-123.azuredatabricks.net\n"
         "  http_path: /sql/1.0/warehouses/abc\n"
         f"  {field}: ${{env.SODA_TEST_UNSET_DATABRICKS_ID}}\n"

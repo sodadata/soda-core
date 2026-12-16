@@ -1,4 +1,4 @@
-"""Entra workload identity federation for Azure Databricks (``auth_type: azure-workload-identity``).
+"""Entra workload identity federation for Azure Databricks (``auth_type: workloadidentity``).
 
 The runner pod's projected Kubernetes service-account token is exchanged at Entra ID for an access
 token of a user-assigned managed identity, with ``azure.identity.WorkloadIdentityCredential``. The
