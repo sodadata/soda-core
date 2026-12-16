@@ -32,9 +32,9 @@ USER_OTLP_SETTINGS: dict[str, str] = {
 
 
 class _Collector:
-    """A local HTTP server that records each request it gets and answers with ``status``."""
+    """A local HTTP server that records each request it gets and answers with ``status`` and ``headers``."""
 
-    def __init__(self, status: int = 200):
+    def __init__(self, status: int = 200, headers: dict[str, str] | None = None):
         self.requests: list[dict] = []
         collector = self
 
@@ -43,6 +43,8 @@ class _Collector:
                 body = self.rfile.read(int(self.headers["Content-Length"]))
                 collector.requests.append({"path": self.path, "headers": dict(self.headers), "body": body})
                 self.send_response(status)
+                for name, value in (headers or {}).items():
+                    self.send_header(name, value)
                 self.end_headers()
 
             def log_message(self, *args):
@@ -99,6 +101,24 @@ def test_no_netrc_credentials_are_sent(collector, monkeypatch, tmp_path):
 
     [request] = collector.requests
     assert "Authorization" not in request["headers"]
+
+
+def test_a_redirect_is_not_followed_so_no_netrc_credentials_are_sent(collector, monkeypatch, tmp_path):
+    # requests reads netrc again for a redirected request, whatever the session's auth.
+    netrc = tmp_path / "netrc"
+    netrc.write_text(f"default login {CANARY} password {CANARY}\n")
+    netrc.chmod(0o600)
+    monkeypatch.setenv("NETRC", str(netrc))
+    redirecting = _Collector(status=307, headers={"Location": collector.endpoint})
+    try:
+        exporter = SodaOTLPSpanExporter(endpoint=redirecting.endpoint, timeout=2)
+        assert exporter.export([_span("soda_core.cli.cli.execute")]) == SpanExportResult.FAILURE
+    finally:
+        redirecting.close()
+
+    assert len(redirecting.requests) == 1
+    assert "Authorization" not in redirecting.requests[0]["headers"]
+    assert collector.requests == []
 
 
 def test_spans_that_are_not_sodas_are_not_sent(collector):

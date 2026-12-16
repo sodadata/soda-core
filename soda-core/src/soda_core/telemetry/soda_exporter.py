@@ -33,8 +33,9 @@ class SodaOTLPSpanExporter(SpanExporter):
     """Sends Soda's spans to Soda over OTLP/HTTP, once each, and drops every other span.
 
     Reads no ``OTEL_EXPORTER_OTLP_*`` variable and no netrc file. Those configure the user's own collector, and OpenTelemetry's
-    OTLPSpanExporter would send its headers, certificates and credential provider to Soda too. A failed export logs
-    one debug line: telemetry must never look like Soda failed.
+    OTLPSpanExporter would send its headers, certificates and credential provider to Soda too. Follows no redirect: requests
+    reads netrc again for the redirected request. A failed export logs one debug line: telemetry must never look like Soda
+    failed.
     """
 
     def __init__(self, endpoint: str, timeout: float):
@@ -56,11 +57,13 @@ class SodaOTLPSpanExporter(SpanExporter):
                 data=encode_spans(soda_spans).SerializeToString(),
                 headers={"Content-Type": "application/x-protobuf"},
                 timeout=self._timeout,
+                allow_redirects=False,
             )
         except Exception as e:
             logger.debug(f"Could not send usage telemetry: {type(e).__name__}")
             return SpanExportResult.FAILURE
-        if not response.ok:
+        # Not response.ok: it accepts a redirect, which went unfollowed.
+        if not 200 <= response.status_code < 300:
             logger.debug(f"Could not send usage telemetry: HTTP {response.status_code}")
             return SpanExportResult.FAILURE
         return SpanExportResult.SUCCESS
