@@ -30,6 +30,12 @@ class MetricCheckYaml(MissingAncValidityCheckYaml):
         self.query: Optional[str] = check_yaml_object.read_string_opt("query")
         if self.query:
             self.query = dedent(self.query).strip()
+        if self.query and self.filter:
+            logger.error(
+                msg="In a 'metric' check, 'filter' is not supported with 'query'. "
+                "Put the condition in the query's WHERE clause instead.",
+                extra={ExtraKeys.LOCATION: check_yaml_object.location},
+            )
         if not self.expression and not self.query:
             logger.error(
                 msg="In a 'metric' check, either 'expression' or 'query' is required",

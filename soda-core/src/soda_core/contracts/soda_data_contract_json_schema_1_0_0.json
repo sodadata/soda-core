@@ -1384,6 +1384,9 @@
                                 "scope": {
                                   "$ref": "#/$defs/scope_key"
                                 },
+                                "filter": {
+                                  "$ref": "#/$defs/check_filter"
+                                },
                                 "expression": {
                                   "description": "The SQL expression to be used.",
                                   "type": "string"
@@ -1416,8 +1419,9 @@
                                     "query"
                                   ],
                                   "not": {
-                                    "required": [
-                                      "expression"
+                                    "anyOf": [
+                                      { "required": ["expression"] },
+                                      { "required": ["filter"] }
                                     ]
                                   }
                                 }
@@ -1810,6 +1814,9 @@
                       "scope": {
                         "$ref": "#/$defs/scope_key"
                       },
+                      "filter": {
+                        "$ref": "#/$defs/check_filter"
+                      },
                       "expression": {
                         "description": "The SQL expression to be used.",
                         "type": "string"
@@ -1841,8 +1848,9 @@
                           "query"
                         ],
                         "not": {
-                          "required": [
-                            "expression"
+                          "anyOf": [
+                            { "required": ["expression"] },
+                            { "required": ["filter"] }
                           ]
                         }
                       }

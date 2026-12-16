@@ -144,6 +144,12 @@ class MetricExpressionMetricImpl(AggregationMetricImpl):
     def sql_expression(self) -> SqlExpression:
         return SqlExpressionStr(self.expression)
 
+    @property
+    def query_where_filter(self) -> Optional[str]:
+        # The expression is arbitrary user SQL, so the check filter cannot be folded
+        # into it safely. The aggregation query applies it in WHERE instead (#3078).
+        return self.check_filter
+
     def convert_db_value(self, value) -> Optional[float]:
         number: Optional[Number] = self._convert_db_value_to_number(
             value,
