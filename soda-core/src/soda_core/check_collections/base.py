@@ -1118,7 +1118,12 @@ class CheckCollectionImpl:
             sql_dialect = self.data_source_impl.sql_dialect
             cte_alias: str = scope.cte_alias()
             for metric in metrics:
-                key = (type(metric), cte_alias, sql_dialect.build_expression_sql(metric.sql_expression()))
+                key = (
+                    type(metric),
+                    cte_alias,
+                    metric.query_where_filter,
+                    sql_dialect.build_expression_sql(metric.sql_expression()),
+                )
                 canonical = canonical_by_sql.get(key)
                 if canonical is None:
                     canonical_by_sql[key] = metric
@@ -1128,9 +1133,17 @@ class CheckCollectionImpl:
         else:
             canonical_metrics = metrics
 
+        # Group by query WHERE filter first, keeping order within each group, so a
+        # filtered metric between unfiltered ones does not split them into extra scans.
+        canonical_metrics = sorted(canonical_metrics, key=lambda metric: metric.query_where_filter or "")
+
         aggregation_queries: list = []
         for aggregation_metric in canonical_metrics:
-            if len(aggregation_queries) == 0 or not aggregation_queries[-1].can_accept(aggregation_metric):
+            if (
+                len(aggregation_queries) == 0
+                or aggregation_queries[-1].where_filter != aggregation_metric.query_where_filter
+                or not aggregation_queries[-1].can_accept(aggregation_metric)
+            ):
                 aggregation_queries.append(
                     AggregationQuery(
                         cte=scope.cte,
@@ -1139,6 +1152,7 @@ class CheckCollectionImpl:
                         data_source_impl=self.data_source_impl,
                         logs=self.logs,
                         metric_aliases=metric_aliases,
+                        where_filter=aggregation_metric.query_where_filter,
                     )
                 )
             last_aggregation_query = aggregation_queries[-1]

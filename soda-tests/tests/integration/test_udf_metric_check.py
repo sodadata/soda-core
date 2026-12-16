@@ -271,3 +271,33 @@ def test_metric_query_returning_a_non_scalar_result_warns_and_evaluates_the_firs
     logs_str: str = contract_verification_result.get_logs_str()
     assert f"Metric query returned {expected_offenses} Using the first column of the first row." in logs_str
     assert ("nondeterministic without an ORDER BY" in logs_str) == ("rows, expected" in expected_offenses)
+
+
+def test_metric_expression_applies_check_filter(data_source_test_helper: DataSourceTestHelper):
+    """A filter on a metric expression narrows the rows the expression aggregates (#3078)."""
+    test_table = data_source_test_helper.ensure_test_table(test_table_specification)
+    end_quoted = data_source_test_helper.quote_column("end")
+    start_quoted = data_source_test_helper.quote_column("start")
+
+    contract_verification_result: ContractVerificationResult = data_source_test_helper.assert_contract_pass(
+        test_table=test_table,
+        contract_yaml_str=f"""
+            checks:
+              - metric:
+                  expression: SUM({end_quoted})
+                  filter: '{start_quoted} >= 10'
+                  threshold:
+                    must_be: 20
+              - row_count:
+                  qualifier: filtered_row_count
+                  filter: '{start_quoted} >= 10'
+                  threshold:
+                    must_be: 1
+              - metric:
+                  qualifier: unfiltered_sum
+                  expression: SUM({end_quoted})
+                  threshold:
+                    must_be: 45
+        """,
+    )
+    assert contract_verification_result.check_results[0].threshold_value == 20
