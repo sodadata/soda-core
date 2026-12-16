@@ -47,7 +47,7 @@ from soda_core.contracts.impl.contract_yaml import (
 from soda_core.contracts.impl.diagnostics_warehouse_files import DiagnosticsWarehouseFiles
 from soda_core.contracts.impl.scope import BASE_SCOPE_KEY, Scope, ScopeHandling, ScopeSupport
 from soda_core.telemetry import plugin_distributions
-from soda_core.telemetry.soda_telemetry import SodaTelemetry
+from soda_core.telemetry.soda_telemetry import SodaTelemetry, session_data_source_fingerprints
 
 logger: logging.Logger = soda_logger
 
@@ -405,6 +405,9 @@ class ContractVerificationSessionImpl:
             provided_variable_values=provided_variable_values,
         )
         SodaTelemetry().ingest_data_sources(list(data_source_impls_by_name.values()))
+        fingerprints_token = session_data_source_fingerprints.set(
+            SodaTelemetry().data_source_fingerprints_by_name(list(data_source_impls_by_name.values()))
+        )
 
         # Track which data sources had no open connection at session start so
         # we only close those that this session itself opened (caller-supplied
@@ -451,6 +454,7 @@ class ContractVerificationSessionImpl:
                 publish_schema_metadata=publish_schema_metadata,
             )
         finally:
+            session_data_source_fingerprints.reset(fingerprints_token)
             for name in names_to_close:
                 ds = data_source_impls_by_name.get(name)
                 if ds is not None and ds.has_open_connection():

@@ -30,17 +30,25 @@ if TYPE_CHECKING:
 # The Soda span of the command or API call in progress, set by soda_trace. Attributes go only there, never to a span
 # of the caller's own.
 current_soda_span: ContextVar[Optional[Span]] = ContextVar("current_soda_span", default=None)
+# The fingerprint of each data source of the verification session in progress, by data source name. Set for that session
+# only, so a results upload carries the fingerprints of the data sources its own results come from and nothing else.
+session_data_source_fingerprints: ContextVar[dict[str, str]] = ContextVar(
+    "session_data_source_fingerprints", default={}
+)
 
 # Fingerprint fields holding a host name or an account. Their case, scheme and trailing slash say nothing about the
 # location, so they're dropped before hashing. Database, catalog and similar names keep their case: some engines
 # tell them apart by it.
 HOST_LIKE_FINGERPRINT_FIELDS: frozenset[str] = frozenset({"host", "account", "domain"})
 
+DATA_SOURCE_FINGERPRINTS_HEADER: str = "X-Soda-Data-Source-Fingerprints"
+
 
 class SodaTelemetry:
     """Soda Open Telemetry tracing.
 
-    Minimal, anonymous usage telemetry for Soda Core.
+    Minimal usage telemetry for Soda Core. Data source locations go only as a hash, which Soda can recompute for a
+    location it knows, so it is pseudonymous, not anonymous.
     """
 
     ENDPOINT = "https://collect.soda.io/v1/traces"
@@ -159,6 +167,30 @@ class SodaTelemetry:
         if pairs:
             self.set_attribute("soda.data_source_fingerprints", [fingerprint for fingerprint, _ in pairs])
             self.set_attribute("soda.data_source_legacy_fingerprints", [legacy for _, legacy in pairs])
+
+    def data_source_fingerprints_by_name(self, data_sources: list[DataSourceImpl]) -> dict[str, str]:
+        """The fingerprint of each data source that has one, by name. Empty outside a Soda span."""
+        if current_soda_span.get() is None:
+            return {}
+        fingerprints = {data_source.name: self.data_source_fingerprint(data_source) for data_source in data_sources}
+        return {name: fingerprint for name, fingerprint in fingerprints.items() if fingerprint}
+
+    def data_source_fingerprints_header(self, data_source_names: list[Optional[str]]) -> dict[str, str]:
+        """The fingerprints of the named data sources of the verification session in progress, as a Soda Cloud request
+        header: lowercase sha256 hex, comma separated, deduplicated, at most 32. Empty with telemetry off, in the debug
+        and test modes, which send nothing to Soda, or with no fingerprint."""
+        env = EnvConfigHelper()
+        if (
+            current_soda_span.get() is None
+            or not self.enabled
+            or env.soda_core_telemetry_local_debug_mode
+            or env.soda_core_telemetry_test_mode
+        ):
+            return {}
+        fingerprints_by_name = session_data_source_fingerprints.get()
+        values = [fingerprints_by_name[name] for name in data_source_names if name in fingerprints_by_name]
+        fingerprints = [value for value in dict.fromkeys(values) if re.fullmatch(r"[0-9a-f]{64}", value)][:32]
+        return {DATA_SOURCE_FINGERPRINTS_HEADER: ",".join(fingerprints)} if fingerprints else {}
 
     def ingest_cli_arguments(self, parser: ArgumentParser, args: Namespace) -> None:
         """Which flags the command got, with the value of switches, choices and numbers, and a count for the rest."""
