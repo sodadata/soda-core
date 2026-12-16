@@ -233,15 +233,24 @@ class SqlServerSqlDialect(SqlDialect, sqlglot_dialect="tsql"):
         return "1" if boolean is True else "0"
 
     def quote_default(self, identifier: Optional[str]) -> Optional[str]:
-        return f"[{identifier}]" if isinstance(identifier, str) and len(identifier) > 0 else None
+        if not isinstance(identifier, str) or len(identifier) == 0:
+            return None
+        return f"[{self._quoted_identifier_body(identifier)}]"
+
+    def _escape_quoted_identifier(self, identifier: str) -> str:
+        # T-SQL: inside a bracket-quoted identifier only the closing bracket is special, and it is doubled.
+        return identifier.replace("]", "]]")
 
     def create_schema_if_not_exists_sql(self, prefixes: list[str], add_semicolon: bool = True) -> str:
         schema_name: str = prefixes[1]
+        # The schema name is used twice: as a string literal, and as an identifier inside a statement
+        # that is itself passed to EXEC as a string literal. Each level gets its own escaping.
+        create_schema_sql: str = f"CREATE SCHEMA {self.quote_for_ddl(schema_name)}"
         return f"""
         IF NOT EXISTS ( SELECT  *
                         FROM    sys.schemas
-                        WHERE   name = N'{schema_name}' )
-        EXEC('CREATE SCHEMA [{schema_name}]')
+                        WHERE   name = N{self.literal_string(schema_name)} )
+        EXEC({self.literal_string(create_schema_sql)})
         """ + (
             ";" if add_semicolon else ""
         )

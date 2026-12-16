@@ -241,3 +241,12 @@ def test_column_metadata_keeps_the_raw_type_as_source_data_type(raw_type, expect
 
     assert column.sql_data_type.name == expected_name
     assert column.source_data_type == raw_type
+
+
+def test_identifier_quoting_escapes_the_quote_character():
+    dialect = AthenaSqlDialect()
+    assert dialect.quote_column("orders") == '"orders"'
+    assert dialect.quote_column('a"; DROP TABLE t; --') == '"a""; DROP TABLE t; --"'
+    assert dialect.quote_for_ddl("orders") == "`orders`"
+    assert dialect.quote_for_ddl("a`; DROP TABLE t; --") == "`a``; DROP TABLE t; --`"
+    assert dialect.quote_for_ddl("") is None

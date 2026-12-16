@@ -477,6 +477,10 @@ class BigQueryDataSourceImpl(DataSourceImpl, model_class=BigQueryDataSourceModel
 class BigQuerySqlDialect(SqlDialect, sqlglot_dialect="bigquery"):
     DEFAULT_QUOTE_CHAR = "`"
 
+    def _escape_quoted_identifier(self, identifier: str) -> str:
+        # GoogleSQL quoted identifiers take backslash escape sequences, not a doubled backtick.
+        return identifier.replace("\\", "\\\\").replace("`", "\\`")
+
     SODA_DATA_TYPE_SYNONYMS = (
         (SodaDataTypeName.TEXT, SodaDataTypeName.VARCHAR, SodaDataTypeName.CHAR),
         (SodaDataTypeName.INTEGER, SodaDataTypeName.BIGINT, SodaDataTypeName.SMALLINT),

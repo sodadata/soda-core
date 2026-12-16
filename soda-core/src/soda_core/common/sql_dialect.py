@@ -148,6 +148,15 @@ def keep_last_prefix_part(dataset_prefix: Optional[list[Optional[str]]]) -> list
     return parts[-1:]
 
 
+class UnwrappedQualifiedName(str):
+    """An already quoted, qualified name without its outer pair of quotes: ``db"."schema"."table``.
+
+    ``SqlDialect.get_from_name_from_qualified_name`` returns it so that a qualified name can be handed to
+    ``FROM``, which quotes whatever it gets. ``quote_default`` wraps it without escaping it; every other
+    string it gets is one identifier and is escaped.
+    """
+
+
 class SqlDialect:
     """
     Extends DataSource with all logic to builds the SQL queries.
@@ -328,11 +337,23 @@ class SqlDialect:
     # SQL generation
 
     def quote_default(self, identifier: Optional[str]) -> Optional[str]:
-        return (
-            f"{self.DEFAULT_QUOTE_CHAR}{identifier}{self.DEFAULT_QUOTE_CHAR}"
-            if isinstance(identifier, str) and len(identifier) > 0
-            else None
-        )
+        if not isinstance(identifier, str) or len(identifier) == 0:
+            return None
+        return f"{self.DEFAULT_QUOTE_CHAR}{self._quoted_identifier_body(identifier)}{self.DEFAULT_QUOTE_CHAR}"
+
+    def _quoted_identifier_body(self, identifier: str) -> str:
+        """What goes between the quotes: the escaped identifier, or an ``UnwrappedQualifiedName`` as it is."""
+        if isinstance(identifier, UnwrappedQualifiedName):
+            return identifier
+        return self._escape_quoted_identifier(identifier)
+
+    def _escape_quoted_identifier(self, identifier: str) -> str:
+        """Escape the identifier so it cannot close the quotes ``quote_default`` wraps it in.
+
+        The default is the SQL standard rule: double every embedded quote character. Override for
+        dialects that escape differently (BigQuery uses a backslash, SQL Server doubles only ``]``).
+        """
+        return identifier.replace(self.DEFAULT_QUOTE_CHAR, self.DEFAULT_QUOTE_CHAR * 2)
 
     def quote_for_ddl(self, identifier: Optional[str]) -> Optional[str]:
         """Quote an identifier for use in DDL statements (CREATE, DROP, ALTER).
@@ -1535,7 +1556,9 @@ class SqlDialect:
 
     def get_from_name_from_qualified_name(self, qualified_name: str) -> str:
         # FROM in the current AST will always quote the table name. So we need to check it, and remove the first and last quote characters if they exist.
-        return qualified_name[1:-1] if self.is_quoted(qualified_name) else qualified_name
+        # The result still holds the quotes between the parts ('db"."schema"."table'), so it is marked: quote_default
+        # puts the outer pair back and must not escape what is already quoted.
+        return UnwrappedQualifiedName(qualified_name[1:-1]) if self.is_quoted(qualified_name) else qualified_name
 
     def convert_fully_qualified_object_name_to_sql_qualified_name(
         self, fully_qualified_object_name: FullyQualifiedObjectName
