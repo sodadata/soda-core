@@ -249,6 +249,7 @@ class InvalidReferenceCountQuery(Query):
         self.referencing_alias: str = DatasetAlias.CONTRACT.value
         self.referenced_alias: str = DatasetAlias.REFERENCE.value
         self._referenced_cte_name: str = "_soda_filtered_referenced_dataset"
+        self._check_filtered_cte_name: str = "_soda_check_filtered_dataset"
 
         self.apply_sampling: bool = apply_sampling
         self.sampler_type: Optional[str] = sampler_type
@@ -260,11 +261,31 @@ class InvalidReferenceCountQuery(Query):
         self.sql = self.data_source_impl.sql_dialect.build_select_sql(sql_ast)
 
     def build_query(self, cte: CTE, select_clause: SqlExpression) -> list[SqlExpression]:
+        # The check filter is a source-dataset filter, the same scope it runs
+        # in for the aggregation query. Apply it to the source CTE before the
+        # JOIN instead of in the JOIN WHERE, where a filter column that also
+        # exists in the reference dataset would be ambiguous (#3080). This
+        # also keeps the filter text untouched: no column rewriting, so
+        # function names, pseudo-columns and unknown columns behave exactly
+        # as they do in every other check.
+        ctes = [cte, self.referenced_cte()]
+        source_name = cte.alias
+        if self.check_filter:
+            ctes.append(
+                CTE(self._check_filtered_cte_name).AS(
+                    [
+                        SELECT(STAR()),
+                        FROM(cte.alias),
+                        WHERE(SqlExpressionStr(self.check_filter)),
+                    ]
+                )
+            )
+            source_name = self._check_filtered_cte_name
+
         query = [
-            WITH([cte, self.referenced_cte()]),
+            WITH(ctes),
             select_clause,
-            FROM(cte.alias).AS(self.referencing_alias),
-            WHERE.optional(SqlExpressionStr.optional(self.check_filter)),
+            FROM(source_name).AS(self.referencing_alias),
         ]
 
         query.extend(self.query_join())

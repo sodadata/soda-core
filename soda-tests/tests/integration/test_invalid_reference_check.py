@@ -214,3 +214,48 @@ def test_invalid_count_excl_missing(data_source_test_helper: DataSourceTestHelpe
         )
         == 0
     )
+
+
+def test_invalid_count_with_check_filter_on_shared_column(data_source_test_helper: DataSourceTestHelper):
+    # Regression for #3080: the check filter references `id`, which exists in
+    # both the source and the reference table. Rendered un-aliased in the JOIN
+    # WHERE it is ambiguous and the check is NOT_EVALUATED. The filter is a
+    # source-dataset filter, so it must resolve against the source alone.
+    referenced_with_id_specification = (
+        TestTableSpecification.builder()
+        .table_purpose("invalid_referenced_with_id")
+        .column_integer("id")
+        .column_varchar("country_code", 2)
+        .rows(
+            rows=[
+                (1, "NL"),
+                (2, "BE"),
+            ]
+        )
+        .build()
+    )
+    referencing_table = data_source_test_helper.ensure_test_table(referencing_table_specification)
+    referenced_table = data_source_test_helper.ensure_test_table(referenced_with_id_specification)
+
+    id_quoted: str = data_source_test_helper.quote_column("id")
+
+    contract_verification_result: ContractVerificationResult = data_source_test_helper.assert_contract_fail(
+        test_table=referencing_table,
+        contract_yaml_str=f"""
+            columns:
+              - name: country
+                valid_reference_data:
+                  dataset: {data_source_test_helper.build_dqn(referenced_table)}
+                  column: country_code
+                checks:
+                  - invalid:
+                      filter: |
+                        {id_quoted} > 3
+        """,
+    )
+    check_result: CheckResult = contract_verification_result.check_results[0]
+    # Source rows with id > 3: XX on ids 5, 6 are invalid; BE valid;
+    # missing country on ids 7, 8 excluded. Unfiltered invalid_count is 3,
+    # so this also pins that the filter reaches the reference query.
+    assert get_diagnostic_value(check_result, "invalid_count") == 2
+    assert get_diagnostic_value(check_result, "check_rows_tested") == 5
