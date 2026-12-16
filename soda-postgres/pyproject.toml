@@ -12,6 +12,12 @@ dependencies = [
     "psycopg[binary]>=3.2",
 ]
 
+[project.optional-dependencies]
+# Only authentication: workloadidentity (Azure Database for PostgreSQL) needs it.
+azure = [
+    "azure-identity>=1.17.1,<2",
+]
+
 [project.entry-points."soda.plugins.data_source.postgres"]
 PostgresDataSourceImpl = "soda_postgres.common.data_sources.postgres_data_source:PostgresDataSourceImpl"
 
