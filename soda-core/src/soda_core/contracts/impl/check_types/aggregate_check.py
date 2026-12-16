@@ -145,12 +145,12 @@ class AggregateFunctionMetricImpl(AggregationMetricImpl):
         return id_properties
 
     def sql_expression(self) -> SqlExpression:
-        is_missing = self.missing_and_validity.is_missing_expr(self.column_expression)
-        is_invalid = self.missing_and_validity.is_invalid_expr(self.column_expression)
+        # Rows are aggregated only when they are neither missing nor invalid.
+        is_valid = self.missing_and_validity.is_valid_expr(self.column_expression)
 
         filters: list[SqlExpression] = []
-        if is_missing or is_invalid:
-            filters.append(NOT(AND.optional([is_missing, is_invalid])))
+        if is_valid:
+            filters.append(is_valid)
         if self.check_filter:
             filters.append(SqlExpressionStr(self.check_filter))
 
