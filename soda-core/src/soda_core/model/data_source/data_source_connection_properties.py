@@ -1,5 +1,5 @@
 from abc import ABC
-from typing import ClassVar, Dict
+from typing import ClassVar, Dict, Tuple
 
 from pydantic import BaseModel, ConfigDict, SecretStr
 
@@ -8,6 +8,10 @@ class DataSourceConnectionProperties(BaseModel, ABC):
     model_config = ConfigDict(frozen=True, extra="allow", validate_by_name=True)
 
     field_mapping: ClassVar[Dict[str, str]] = {}
+    # The fields that say where the data source is, hashed into the usage telemetry fingerprint. In v3's order where
+    # v3 had a recipe, so v3 and v4 hash the same location the same way. Never a secret or a user name. Empty: no
+    # fingerprint.
+    fingerprint_fields: ClassVar[Tuple[str, ...]] = ()
 
     def to_connection_kwargs(self) -> dict:
         data = self.model_dump()  # Pydantic v2

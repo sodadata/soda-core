@@ -9,7 +9,7 @@ import time
 from abc import ABC
 from dataclasses import dataclass
 from datetime import datetime, timedelta, timezone, tzinfo
-from typing import Any, Callable, Literal, Optional, TypeVar, Union
+from typing import Any, Callable, ClassVar, Literal, Optional, Tuple, TypeVar, Union
 
 import pyodbc
 from pydantic import ConfigDict, Field, SecretStr, field_validator
@@ -66,6 +66,9 @@ VALID_TENANT_ID_CHARACTERS = frozenset(string.ascii_letters + string.digits + "-
 
 
 class SqlServerConnectionProperties(DataSourceConnectionProperties, ABC):
+    # v3 hashed the schema between port and database. v4 has no schema here, so these hashes don't join v3's.
+    fingerprint_fields: ClassVar[Tuple[str, ...]] = ("host", "port", "database")
+
     host: str = Field(..., description="Host name of the SQL Server instance")
     port: int = Field(DEFAULT_PORT, description="Port number of the SQL Server instance")
     database: str = Field(..., description="Name of the database to use")

@@ -3,7 +3,7 @@ from __future__ import annotations
 import logging
 from datetime import timezone, tzinfo
 from decimal import Decimal
-from typing import Literal, Optional, Union
+from typing import ClassVar, Literal, Optional, Tuple, Union
 
 import requests
 import trino
@@ -17,6 +17,9 @@ logger: logging.Logger = soda_logger
 
 
 class TrinoConnectionProperties(DataSourceConnectionProperties):
+    # v3 hashed the schema after the catalog. v4 has no schema here, so these hashes don't join v3's.
+    fingerprint_fields: ClassVar[Tuple[str, ...]] = ("host", "port", "catalog")
+
     host: Union[str, IPvAnyAddress] = Field(..., description="Database host (hostname or IP address)")
     catalog: str = Field(..., description="Database catalog")
     port: int = Field(443, description="Database port (1-65535)", ge=1, le=65535)

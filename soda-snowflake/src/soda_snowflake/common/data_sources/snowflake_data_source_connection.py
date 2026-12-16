@@ -4,7 +4,7 @@ import logging
 from abc import ABC
 from datetime import timezone, tzinfo
 from pathlib import Path
-from typing import Callable, Dict, Iterator, Literal, Optional
+from typing import Callable, ClassVar, Dict, Iterator, Literal, Optional, Tuple
 
 from cryptography.hazmat.backends import default_backend
 from cryptography.hazmat.primitives import serialization
@@ -36,6 +36,8 @@ class SnowflakeConnectionProperties(DataSourceConnectionProperties, ABC):
 
 
 class SnowflakeSharedConnectionProperties(SnowflakeConnectionProperties, ABC):
+    fingerprint_fields: ClassVar[Tuple[str, ...]] = ("account",)
+
     account: str = Field(..., description="Snowflake account identifier")
     warehouse: Optional[str] = Field(None, description="Name of the warehouse to use")
     database: Optional[str] = Field(None, description="Name of the database to use")

@@ -3,7 +3,7 @@ from __future__ import annotations
 from abc import ABC
 from datetime import timezone, tzinfo
 from ipaddress import IPv4Address, IPv6Address
-from typing import Literal, Optional, Union
+from typing import ClassVar, Literal, Optional, Tuple, Union
 
 import boto3
 import psycopg
@@ -19,6 +19,8 @@ from soda_core.model.data_source.data_source_connection_properties import DataSo
 
 
 class RedshiftConnectionProperties(DataSourceConnectionProperties):
+    fingerprint_fields: ClassVar[Tuple[str, ...]] = ("host", "port", "database")
+
     user: str = Field(..., description="Database username")
     host: Union[str, IPvAnyAddress] = Field(..., description="Database host (hostname or IP address)")
     port: Optional[int] = Field(5439, description="Database port (1-65535)", ge=1, le=65535)

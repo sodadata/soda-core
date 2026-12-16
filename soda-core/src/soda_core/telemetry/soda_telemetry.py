@@ -1,8 +1,11 @@
+import hashlib
+import json
 import platform
+import re
 import threading
 from argparse import SUPPRESS, ArgumentParser, Namespace, _SubParsersAction
 from contextvars import ContextVar
-from typing import TYPE_CHECKING, Any, Optional, Union
+from typing import TYPE_CHECKING, Any, Optional
 
 from opentelemetry.sdk.resources import Resource
 from opentelemetry.sdk.trace import TracerProvider
@@ -10,6 +13,7 @@ from opentelemetry.sdk.trace.export import BatchSpanProcessor
 from opentelemetry.sdk.trace.sampling import ALWAYS_ON
 from opentelemetry.semconv.resource import ResourceAttributes
 from opentelemetry.trace import Span, Tracer
+from opentelemetry.util.types import AttributeValue
 from soda_core.__version__ import SODA_CORE_VERSION
 from soda_core.common.data_source_impl import DataSourceImpl
 from soda_core.common.env_config_helper import EnvConfigHelper
@@ -25,6 +29,11 @@ if TYPE_CHECKING:
 # The Soda span of the command or API call in progress, set by soda_trace. Attributes go only there, never to a span
 # of the caller's own.
 current_soda_span: ContextVar[Optional[Span]] = ContextVar("current_soda_span", default=None)
+
+# Fingerprint fields holding a host name or an account. Their case, scheme and trailing slash say nothing about the
+# location, so they're dropped before hashing. Database, catalog and similar names keep their case: some engines
+# tell them apart by it.
+HOST_LIKE_FINGERPRINT_FIELDS: frozenset[str] = frozenset({"host", "account", "domain"})
 
 
 class SodaTelemetry:
@@ -99,7 +108,7 @@ class SodaTelemetry:
             provider.add_span_processor(BatchSpanProcessor(otlp_exporter))
         return provider
 
-    def set_attribute(self, key: str, value: Union[str, bool, int]) -> None:
+    def set_attribute(self, key: str, value: AttributeValue) -> None:
         """Set an attribute on the open Soda span. Does nothing when no Soda span is open."""
         span = current_soda_span.get()
         if span is not None:
@@ -112,8 +121,41 @@ class SodaTelemetry:
             span.set_attributes(values)
 
     @staticmethod
-    def get_datasource_hash(data_source: DataSourceImpl):
-        return data_source.generate_safe_hash()
+    def data_source_fingerprint(data_source: DataSourceImpl, legacy: bool = False) -> Optional[str]:
+        """sha256 of the type and the connection's fingerprint_fields, the way v3's DataSource.hash_data
+        hashes safe_connection_data(). The values are normalized first, unless ``legacy``: the legacy fingerprint
+        hashes them as written, as v3 did, so it can match v3's ids. None when the connector declares no fields or all
+        of them are None."""
+        try:
+            connection = data_source.data_source_model.connection_properties
+            values = [getattr(connection, field, None) for field in connection.fingerprint_fields]
+            if not legacy:
+                values = [
+                    _normalized_fingerprint_value(field, value)
+                    for field, value in zip(connection.fingerprint_fields, values)
+                ]
+            if all(value is None for value in values):
+                return None
+            data = [data_source.type_name, *values]
+            return hashlib.sha256(json.dumps(data, sort_keys=True).encode()).hexdigest()
+        except Exception as e:
+            # The verification runs either way.
+            soda_logger.debug(f"Could not fingerprint a data source for telemetry: {type(e).__name__}")
+            return None
+
+    def ingest_data_sources(self, data_sources: list[DataSourceImpl]) -> None:
+        """One fingerprint per data source the verification built that has one, and its legacy fingerprint at the same
+        position in the legacy list."""
+        if current_soda_span.get() is None:
+            return
+        pairs = [
+            (self.data_source_fingerprint(data_source), self.data_source_fingerprint(data_source, legacy=True))
+            for data_source in data_sources
+        ]
+        pairs = [(fingerprint, legacy) for fingerprint, legacy in pairs if fingerprint and legacy]
+        if pairs:
+            self.set_attribute("soda.data_source_fingerprints", [fingerprint for fingerprint, _ in pairs])
+            self.set_attribute("soda.data_source_legacy_fingerprints", [legacy for _, legacy in pairs])
 
     def ingest_cli_arguments(self, parser: ArgumentParser, args: Namespace) -> None:
         """Which flags the command got, with the value of switches, choices and numbers, and a count for the rest."""
@@ -161,6 +203,19 @@ class SodaTelemetry:
                 "result__unscoped_checks_count": unscoped_checks_count,
             }
         )
+
+
+def _normalized_fingerprint_value(field: str, value: Any) -> Any:
+    """One location written two ways gives one fingerprint: surrounding spaces go, a host-like value loses its case,
+    scheme and trailing slash, and a port written as text becomes a number."""
+    if not isinstance(value, str):
+        return value
+    value = value.strip()
+    if field in HOST_LIKE_FINGERPRINT_FIELDS:
+        return re.sub(r"^[a-z][a-z0-9+.-]*://", "", value.lower()).rstrip("/")
+    if field == "port" and value.isdigit():
+        return int(value)
+    return value
 
 
 def describe_cli_arguments(parser: ArgumentParser, args: Namespace) -> dict[str, Any]:
