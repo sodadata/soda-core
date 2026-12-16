@@ -107,6 +107,7 @@ class ContractYaml(CheckCollectionYaml):
             resolved_variable_values=self.resolved_variable_values,
             soda_values=soda_variable_values,
             use_env_vars=self.yaml_source.use_env_vars,
+            env_vars_hint=self.yaml_source.use_env_vars_hint,
         )
 
         self.dataset = self.yaml_object.read_dataset_identifier("dataset")
@@ -227,6 +228,7 @@ class ContractYaml(CheckCollectionYaml):
                 variable_values=variable_values,
                 soda_variable_values=soda_variable_values,
                 use_env_vars=False,
+                env_vars_hint="Variable defaults never resolve environment variables.",
             )
 
             # Remove current variable from the processing stack

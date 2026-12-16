@@ -2,6 +2,7 @@
 Unit tests for YAML variable parsing and resolution.
 """
 
+import duckdb
 import pytest
 from helpers.test_functions import dedent_and_strip
 from helpers.yaml_parsing_helpers import parse_contract
@@ -10,9 +11,12 @@ from soda_core.cli.handlers.contract import handle_test_contract
 from soda_core.common.exceptions import InvalidArgumentException
 from soda_core.common.logs import Logs
 from soda_core.common.yaml import ContractYamlSource
+from soda_core.contracts.api import publish_api
 from soda_core.contracts.api import test_contract as validate_contract  # not a test of this module
+from soda_core.contracts.api import verify_api
 from soda_core.contracts.contract_verification import ContractVerificationSession
 from soda_core.contracts.impl.contract_yaml import ContractYaml
+from soda_duckdb.common.data_sources.duckdb_data_source import DuckDBDataSourceImpl
 
 
 def test_variables_in_dataset_name():
@@ -154,9 +158,9 @@ def test_variables_env_not_resolved_by_default(env_vars: dict):
 
         assert contract_yaml.filter == "status = '${env.MY_VAR}'"
         error_str = logs.get_errors_str()
-        assert "Environment variable 'MY_VAR' will not be resolved" in error_str
-        assert "--use-env-vars" in error_str
-        assert "use_env_vars=True" in error_str
+        assert "Environment variable 'MY_VAR' was not resolved: resolving environment variables is off" in error_str
+        # A bare parse, as for a contract going to a runner or another kind, has no switch to name.
+        assert "--use-env-vars" not in error_str
         assert "test_value" not in error_str
     finally:
         logs.close()
@@ -195,7 +199,23 @@ def test_variable_default_never_resolves_env(env_vars: dict):
         contract_yaml = _parse_contract_with_env_vars(yaml_str, use_env_vars=True)
 
         assert "test_value" not in contract_yaml.filter
-        assert "Environment variable 'MY_VAR' will not be resolved" in logs.get_errors_str()
+        error_str = logs.get_errors_str()
+        assert "Environment variable 'MY_VAR' was not resolved" in error_str
+        assert "Variable defaults never resolve environment variables" in error_str
+        assert "--use-env-vars" not in error_str
+    finally:
+        logs.close()
+
+
+def test_unset_env_var_is_an_error_when_enabled(env_vars: dict):
+    """An opted-in contract must not lose its filter to a variable that is not set."""
+    env_vars.pop("MY_VAR", None)
+
+    logs = Logs()
+    try:
+        _parse_contract_with_env_vars(_ENV_FILTER_CONTRACT, use_env_vars=True)
+
+        assert "Environment variable 'MY_VAR' is not set" in logs.get_errors_str()
     finally:
         logs.close()
 
@@ -210,8 +230,24 @@ def test_test_contract_resolves_env_only_with_use_env_vars(env_vars: dict, tmp_p
     env_vars["MY_VAR"] = "test_value"
     contract_file_path = _write_env_contract(tmp_path)
 
-    assert validate_contract(contract_file_path=contract_file_path).has_errors
+    without_flag = validate_contract(contract_file_path=contract_file_path)
+    assert without_flag.has_errors
+    # A local caller can turn it on, so its error says how.
+    assert "--use-env-vars" in without_flag.get_errors_str()
     assert not validate_contract(contract_file_path=contract_file_path, use_env_vars=True).has_errors
+
+
+def test_use_env_vars_does_not_stay_on_a_reused_source(env_vars: dict, tmp_path):
+    env_vars["MY_VAR"] = "test_value"
+    contract_yaml_source = ContractYamlSource.from_file_path(_write_env_contract(tmp_path))
+
+    def verify(**kwargs):
+        return ContractVerificationSession.execute(
+            contract_yaml_sources=[contract_yaml_source], only_validate_without_execute=True, **kwargs
+        )
+
+    assert not verify(use_env_vars=True).has_errors
+    assert verify().has_errors
 
 
 def test_cli_test_contract_resolves_env_only_with_flag(env_vars: dict, tmp_path):
@@ -230,3 +266,56 @@ def test_use_env_vars_is_refused_on_a_runner(tmp_path):
             soda_cloud_use_runner=True,
             use_env_vars=True,
         )
+
+
+_ENV_ORDERS_CONTRACT = """
+    dataset: ds/main/orders
+    filter: "id = ${env.MY_ID}"
+    columns:
+      - name: id
+    checks:
+      - row_count:
+          threshold:
+            must_be: 1
+"""
+
+
+def test_verify_contract_locally_resolves_env_only_with_use_env_vars(env_vars: dict, tmp_path):
+    """Through the public verify API, against DuckDB, so the flag has to travel all the way to the parse."""
+    env_vars["MY_ID"] = "2"
+    contract_path = tmp_path / "contract.yml"
+    contract_path.write_text(dedent_and_strip(_ENV_ORDERS_CONTRACT))
+
+    def verify(**kwargs):
+        connection = duckdb.connect(":memory:")
+        connection.execute("CREATE TABLE main.orders (id INTEGER)")
+        connection.execute("INSERT INTO main.orders VALUES (1), (2)")
+        data_source = DuckDBDataSourceImpl.from_existing_cursor(connection, name="ds")
+        return verify_api.verify_contract_locally(
+            contract_file_path=str(contract_path), data_sources=[data_source], **kwargs
+        )
+
+    without_flag = verify()
+    assert without_flag.has_errors
+    assert "Environment variable 'MY_ID' was not resolved" in without_flag.get_errors_str()
+
+    with_flag = verify(use_env_vars=True)
+    assert not with_flag.has_errors
+    assert with_flag.is_passed
+
+
+def test_publish_contract_resolves_env_only_with_use_env_vars(env_vars: dict, tmp_path):
+    """Through the public publish API. Without a Soda Cloud file nothing is uploaded and the run has that error, but
+    the contract is parsed first, with or without its environment variables."""
+    env_vars["MY_VAR"] = "test_value"
+    contract_file_path = _write_env_contract(tmp_path)
+
+    def env_errors(**kwargs) -> list[str]:
+        result = publish_api.publish_contract(contract_file_path, None, **kwargs)
+        return [error for error in result.logs.get_errors() if "MY_VAR" in error]
+
+    without_flag = env_errors()
+    assert len(without_flag) == 1
+    assert "--use-env-vars" in without_flag[0]
+
+    assert env_errors(use_env_vars=True) == []

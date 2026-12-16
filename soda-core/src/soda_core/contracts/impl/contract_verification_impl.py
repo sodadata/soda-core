@@ -17,7 +17,7 @@ from soda_core.common.logs import Logs
 from soda_core.common.number_conversions import is_finite_number
 from soda_core.common.soda_cloud import SodaCloud
 from soda_core.common.sql_dialect import *
-from soda_core.common.yaml import ContractYamlSource, DataSourceYamlSource, SodaCloudYamlSource
+from soda_core.common.yaml import USE_ENV_VARS_HINT, ContractYamlSource, DataSourceYamlSource, SodaCloudYamlSource
 from soda_core.contracts.contract_verification import (
     Check,
     CheckCollectionStatus,
@@ -343,15 +343,17 @@ class ContractVerificationSessionImpl:
                 "execution_dataset and publish_schema_metadata=False work only for a local verification, not on a "
                 "runner"
             )
-        if use_env_vars:
-            if soda_cloud_use_runner:
-                raise InvalidArgumentException(
-                    "use_env_vars works only for a local verification, not on a runner: the environment variables "
-                    "of this process are not those of the runner"
-                )
-            # ContractYaml reads this from its source when it parses the contract.
-            for contract_yaml_source in contract_yaml_sources:
-                contract_yaml_source.use_env_vars = True
+        if use_env_vars and soda_cloud_use_runner:
+            raise InvalidArgumentException(
+                "use_env_vars works only for a local verification, not on a runner: the environment variables "
+                "of this process are not those of the runner"
+            )
+        # ContractYaml reads these from its source when it parses the contract. Every run sets them, so a source
+        # that an earlier run verified with use_env_vars does not resolve ${env.NAME} in a run without it. Only a
+        # local run can turn use_env_vars on, so only its error names the switch.
+        for contract_yaml_source in contract_yaml_sources:
+            contract_yaml_source.use_env_vars = use_env_vars
+            contract_yaml_source.use_env_vars_hint = None if soda_cloud_use_runner else USE_ENV_VARS_HINT
         if soda_cloud_use_runner:
             contract_verification_results: list[ContractVerificationResult] = cls._execute_on_runner(
                 contract_yaml_sources=contract_yaml_sources,

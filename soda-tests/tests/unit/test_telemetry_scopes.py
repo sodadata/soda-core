@@ -442,6 +442,8 @@ def test_a_failing_count_never_fails_a_publish(monkeypatch):
             return publication_result
 
     class _Builder:
+        contract_yaml_sources: list = []
+
         def with_contract_yaml_file(self, contract_file_path):
             pass
 
