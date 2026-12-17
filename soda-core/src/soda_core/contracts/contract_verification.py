@@ -32,8 +32,6 @@ class ContractVerificationSession:
     @param soda_cloud_publish_results: If True, publish the results to Soda Cloud.
     @param soda_cloud_use_runner: If True, use the Soda Cloud runner (formerly agent) for the verification.
     @param soda_cloud_verbose: If True, enable verbose logging for the Soda Cloud runner.
-    @param use_env_vars: If True, resolve ${env.NAME} in the contracts against the environment of this process.
-        Off by default. Not available on a runner.
     """
 
     @classmethod
@@ -56,7 +54,6 @@ class ContractVerificationSession:
         logs: Optional["Logs"] = None,
         execution_dataset: Optional[str] = None,
         publish_schema_metadata: Optional[bool] = None,
-        use_env_vars: bool = False,
         **kwargs,
     ) -> ContractVerificationSessionResult:
         from soda_core.common._deprecation import deprecated_kwarg
@@ -101,7 +98,6 @@ class ContractVerificationSession:
             logs=logs,
             execution_dataset=execution_dataset,
             publish_schema_metadata=publish_schema_metadata,
-            use_env_vars=use_env_vars,
         )
 
 

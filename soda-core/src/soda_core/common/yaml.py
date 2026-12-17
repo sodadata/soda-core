@@ -16,11 +16,6 @@ from soda_core.common.exceptions import InvalidDataSourceConfigurationException,
 from soda_core.common.logging_constants import ExtraKeys, soda_logger
 from soda_core.common.logs import Location
 
-# How a caller that verifies, tests or publishes contracts locally lets them resolve ${env.NAME}.
-USE_ENV_VARS_HINT: str = (
-    "To resolve it in contract fields, pass --use-env-vars on the CLI or use_env_vars=True in the Python API."
-)
-
 logger: logging.Logger = soda_logger
 
 
@@ -102,12 +97,6 @@ class YamlSource:
         self.resolve_on_read_soda_variable_values: Optional[dict[str, str]] = None
         self.resolve_on_read_use_env_vars: bool = True
         self.resolve_on_read_env_vars_hint: Optional[str] = None
-        # For a contract: whether ${env.NAME} in its fields resolves against the environment of this process. Off
-        # unless the caller that verifies, tests or publishes the contract asks for it with ``use_env_vars``.
-        self.use_env_vars: bool = False
-        # For a contract: the sentence that tells how to turn ``use_env_vars`` on, added to the error for an unresolved
-        # ${env.NAME}. Set only by a caller that offers the switch, so that no other caller names one it does not have.
-        self.use_env_vars_hint: Optional[str] = None
         # Keys whose values are read as written, never with their variables resolved.
         self.unresolved_keys: set[str] = set()
 
@@ -333,7 +322,7 @@ class YamlValue:
             soda_variable_values=self.yaml_source.resolve_on_read_soda_variable_values,
             use_env_vars=self.yaml_source.resolve_on_read_use_env_vars,
             location=location,
-            # A contract that opted in must not lose a filter or a threshold to a variable that is not set.
+            # A contract that may resolve them must not lose a filter or a threshold to a variable that is not set.
             report_unset_env_vars=True,
             env_vars_hint=self.yaml_source.resolve_on_read_env_vars_hint,
         )

@@ -35,7 +35,6 @@ def handle_verify_contract(
     diagnostics_warehouse_file_path: Optional[str] = None,
     metadata_dwh_file_path: Optional[str] = None,
     logs: Optional[Logs] = None,
-    use_env_vars: bool = False,
     **kwargs,
 ) -> ExitCode:
     """Run a contract verification and map its result to an exit code.
@@ -89,7 +88,6 @@ def handle_verify_contract(
             check_selectors=check_selectors,
             dwh_data_source_file_path=dwh_files,
             logs=logs,
-            use_env_vars=use_env_vars,
         )
     except (ContractFetchFailedException, InvalidArgumentException, YamlParserException) as exc:
         raise ScanExecutionFailedException(str(exc)) from exc
@@ -122,12 +120,9 @@ def interpret_contract_verification_result(verification_result: ContractVerifica
 def handle_publish_contract(
     contract_file_path: Optional[str],
     soda_cloud_file_path: Optional[str],
-    use_env_vars: bool = False,
 ) -> ExitCode:
     try:
-        contract_publication_result = publish_contract(
-            contract_file_path, soda_cloud_file_path, use_env_vars=use_env_vars
-        )
+        contract_publication_result = publish_contract(contract_file_path, soda_cloud_file_path)
         if contract_publication_result.has_errors:
             # TODO: detect/deal with exit code 4?
             return ExitCode.LOG_ERRORS
@@ -145,12 +140,9 @@ def handle_publish_contract(
 def handle_test_contract(
     contract_file_path: Optional[str],
     variables: Optional[Dict[str, str]],
-    use_env_vars: bool = False,
 ) -> ExitCode:
     try:
-        contract_verification_result = test_contract(
-            contract_file_path=contract_file_path, variables=variables, use_env_vars=use_env_vars
-        )
+        contract_verification_result = test_contract(contract_file_path=contract_file_path, variables=variables)
     except YamlParserException as exc:
         soda_logger.error(f"Failed to parse contract: {exc}")
         return ExitCode.LOG_ERRORS

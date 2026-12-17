@@ -32,7 +32,6 @@ def test_contract(
     contract_file_path: str = None,
     variables: Optional[Dict[str, str]] = None,
     verbose: bool = False,
-    use_env_vars: bool = False,
 ) -> ContractVerificationSessionResult:
     contract_yaml_sources = [ContractYamlSource.from_file_path(contract_file_path)]
 
@@ -43,7 +42,6 @@ def test_contract(
         soda_cloud_publish_results=False,
         soda_cloud_use_runner=False,
         soda_cloud_verbose=verbose,
-        use_env_vars=use_env_vars,
     )
 
     soda_telemetry.ingest_contract_verification_session_result(

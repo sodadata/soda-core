@@ -170,12 +170,6 @@ def _describe_repeated_flag(action: argparse.Action) -> str:
     return f"{'/'.join(action.option_strings)} given more than once. {hint}"
 
 
-USE_ENV_VARS_HELP = (
-    "Resolve ${env.NAME} in the contract against the environment variables of this process. Off by default: "
-    "use it only for contracts whose authors you trust with this environment."
-)
-
-
 def create_cli_parser() -> ArgumentParser:
     parser = _SodaArgumentParser(
         prog="soda",
@@ -270,13 +264,6 @@ def _setup_contract_verify_command(contract_parsers) -> None:
         help="Show more detailed logs on the console.",
     )
     verify_parser.add_argument(
-        "--use-env-vars",
-        const=True,
-        action="store_const",
-        default=False,
-        help=USE_ENV_VARS_HELP + " Not available with -r/--use-runner.",
-    )
-    verify_parser.add_argument(
         "-cp",
         "--check-paths",
         type=str,
@@ -358,7 +345,6 @@ def _setup_contract_verify_command(contract_parsers) -> None:
                 diagnostics_warehouse_file_path,
                 metadata_dwh_file_path,
                 logs=logs,
-                use_env_vars=args.use_env_vars,
             ),
         )
 
@@ -430,18 +416,10 @@ def _setup_contract_publish_command(contract_parsers) -> None:
         help="Show more detailed logs on the console.",
     )
 
-    publish_parser.add_argument(
-        "--use-env-vars",
-        const=True,
-        action="store_const",
-        default=False,
-        help=USE_ENV_VARS_HELP + " The contract is published as written.",
-    )
-
     def handle(args):
         contract_file_path = args.contract
         soda_cloud_file_path = args.soda_cloud
-        exit_code = handle_publish_contract(contract_file_path, soda_cloud_file_path, use_env_vars=args.use_env_vars)
+        exit_code = handle_publish_contract(contract_file_path, soda_cloud_file_path)
         exit_with_code(exit_code)
 
     publish_parser.set_defaults(handler_func=handle)
@@ -460,18 +438,10 @@ def _setup_contract_test_command(contract_parsers) -> None:
         help="Show more detailed logs on the console.",
     )
 
-    test_contract_parser.add_argument(
-        "--use-env-vars",
-        const=True,
-        action="store_const",
-        default=False,
-        help=USE_ENV_VARS_HELP,
-    )
-
     def handle(args):
         contract_file_path = args.contract
 
-        exit_code = handle_test_contract(contract_file_path, {}, use_env_vars=args.use_env_vars)
+        exit_code = handle_test_contract(contract_file_path, {})
         exit_with_code(exit_code)
 
     test_contract_parser.set_defaults(handler_func=handle)

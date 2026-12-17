@@ -216,7 +216,7 @@ def test_cli_argument_mapping_for_contract_verify_command(mock_handler, args, ex
 
     # The verify wiring wraps the handler in run_scan and threads
     # the wrapper's Logs collector; the argument mapping under test is positional.
-    mock_handler.assert_called_once_with(*expected, logs=ANY, use_env_vars=False)
+    mock_handler.assert_called_once_with(*expected, logs=ANY)
 
 
 def test_verify_command_raises_exception_when_none_of_contract_or_dataset_specified():
@@ -295,7 +295,10 @@ def test_cli_argument_mapping_for_contract_publish_command(mock_handler):
 
     assert e.value.code == 0
 
-    mock_handler.assert_called_once_with("a.yaml", "cloud.yaml", use_env_vars=False)
+    mock_handler.assert_called_once_with(
+        "a.yaml",
+        "cloud.yaml",
+    )
 
 
 @patch("soda_core.cli.cli.handle_test_contract")
@@ -318,28 +321,10 @@ def test_cli_argument_mapping_for_contract_test_command(mock_handler):
 
     assert e.value.code == 0
 
-    mock_handler.assert_called_once_with("a.yaml", {}, use_env_vars=False)
-
-
-@pytest.mark.parametrize(
-    "command, handler, argv",
-    [
-        ("verify", "handle_verify_contract", ["-c", "a.yaml", "-ds", "ds.yaml"]),
-        ("test", "handle_test_contract", ["-c", "a.yaml"]),
-        ("publish", "handle_publish_contract", ["-c", "a.yaml", "-sc", "cloud.yaml"]),
-    ],
-)
-def test_cli_use_env_vars_flag_reaches_the_contract_handler(command, handler, argv):
-    with patch(f"soda_core.cli.cli.{handler}") as mock_handler:
-        mock_handler.return_value = ExitCode.OK.value
-        sys.argv = ["soda", "contract", command, *argv, "--use-env-vars"]
-        args = create_cli_parser().parse_args()
-
-        with pytest.raises(SystemExit) as e:
-            args.handler_func(args)
-
-    assert e.value.code == 0
-    assert mock_handler.call_args.kwargs["use_env_vars"] is True
+    mock_handler.assert_called_once_with(
+        "a.yaml",
+        {},
+    )
 
 
 def _run_soda(argv: list[str], parser: ArgumentParser) -> Optional[int]:

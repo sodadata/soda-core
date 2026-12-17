@@ -110,14 +110,9 @@ def verify_contract_locally(
     check_selectors: Optional[list[CheckSelector]] = None,
     execution_dataset: Optional[str] = None,
     publish_schema_metadata: Optional[bool] = None,
-    use_env_vars: bool = False,
 ) -> ContractVerificationSessionResult:
     """
     Verifies the contract locally.
-
-    ``use_env_vars`` resolves ``${env.NAME}`` in the contract's fields against the environment of this process. It is
-    off by default, so that a contract cannot read the environment of whoever verifies it: turn it on only for
-    contracts whose authors you trust with that environment. Variable defaults never resolve environment variables.
 
     ``execution_dataset`` reads the contract's dataset from another dataset of the same data source, for example a
     Spark DataFrame's temporary view, while results still publish to the contract's dataset. It is that dataset's DQN
@@ -148,7 +143,6 @@ def verify_contract_locally(
         check_selectors=check_selectors,
         execution_dataset=execution_dataset,
         publish_schema_metadata=publish_schema_metadata,
-        use_env_vars=use_env_vars,
     )
 
 
@@ -303,7 +297,6 @@ def verify_contract(
     logs: Optional[Logs] = None,
     execution_dataset: Optional[str] = None,
     publish_schema_metadata: Optional[bool] = None,
-    use_env_vars: bool = False,
     **kwargs,
 ) -> ContractVerificationSessionResult:
     use_runner = deprecated_kwarg(kwargs, "use_agent", "use_runner", use_runner)
@@ -381,7 +374,6 @@ def verify_contract(
         logs=logs,
         execution_dataset=execution_dataset,
         publish_schema_metadata=publish_schema_metadata,
-        use_env_vars=use_env_vars,
     )
 
     soda_telemetry.ingest_contract_verification_session_result(
