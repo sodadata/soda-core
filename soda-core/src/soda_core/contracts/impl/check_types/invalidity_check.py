@@ -336,20 +336,28 @@ class InvalidReferenceCountQuery(Query):
         is_referencing_column_invalid: SqlExpression = self.metric_impl.missing_and_validity.is_invalid_expr(
             full_referencing_column_expression
         )
-        is_referenced_column_null: SqlExpression = IS_NULL(COLUMN(referenced_column).IN(self.referenced_alias))
+        # Membership test instead of a LEFT JOIN on the reference dataset: a LEFT JOIN
+        # fans a source row out into one joined row per matching reference key, so
+        # duplicate reference keys made COUNT(*) count that source row once per match.
+        # EXISTS keeps every source row in the result at most once.
+        is_referencing_column_referenced: SqlExpression = EXISTS(
+            [
+                SELECT(LITERAL(1)),
+                FROM(referenced_dataset_name).AS(self.referenced_alias),
+                WHERE(
+                    EQ(
+                        full_referencing_column_expression,
+                        COLUMN(referenced_column).IN(self.referenced_alias),
+                    )
+                ),
+            ]
+        )
+        is_referencing_column_unreferenced: SqlExpression = NOT(is_referencing_column_referenced)
         is_referencing_column_invalid: SqlExpression = OR.optional(
-            [is_referenced_column_null, is_referencing_column_invalid]
+            [is_referencing_column_unreferenced, is_referencing_column_invalid]
         )
 
         return [
-            LEFT_INNER_JOIN(referenced_dataset_name)
-            .ON(
-                EQ(
-                    full_referencing_column_expression,
-                    COLUMN(referenced_column).IN(self.referenced_alias),
-                )
-            )
-            .AS(self.referenced_alias),
             WHERE(AND([NOT(is_referencing_column_missing), is_referencing_column_invalid])),
         ]
 

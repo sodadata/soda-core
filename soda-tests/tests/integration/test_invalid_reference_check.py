@@ -214,3 +214,66 @@ def test_invalid_count_excl_missing(data_source_test_helper: DataSourceTestHelpe
         )
         == 0
     )
+
+
+duplicate_key_referencing_table_specification = (
+    TestTableSpecification.builder()
+    .table_purpose("invalid_duplicate_key_referencing")
+    .column_integer("id")
+    .column_varchar("country", 2)
+    .rows(
+        rows=[
+            (1, "NL"),
+            (2, "NL"),
+            (3, "BE"),
+        ]
+    )
+    .build()
+)
+
+
+duplicate_key_referenced_table_specification = (
+    TestTableSpecification.builder()
+    .table_purpose("invalid_duplicate_key_referenced")
+    .column_varchar("country_code", 2)
+    .rows(
+        rows=[
+            ("NL",),
+            ("NL",),
+            ("BE",),
+        ]
+    )
+    .build()
+)
+
+
+def test_invalid_count_counts_each_referencing_row_once_when_reference_keys_duplicate(
+    data_source_test_helper: DataSourceTestHelper,
+):
+    """Duplicate keys in the reference dataset must not multiply the invalid count.
+
+    Regression: the reference lookup LEFT JOINed the reference dataset, so a referencing
+    row with N matching reference keys appeared N times in the joined result. When an
+    explicit invalid rule also matched that row, COUNT(*) counted it N times (2 rows with
+    'NL' against a doubly-listed reference key reported 4 invalid rows / 133%).
+    """
+    referencing_table = data_source_test_helper.ensure_test_table(duplicate_key_referencing_table_specification)
+    referenced_table = data_source_test_helper.ensure_test_table(duplicate_key_referenced_table_specification)
+
+    contract_verification_result: ContractVerificationResult = data_source_test_helper.assert_contract_fail(
+        test_table=referencing_table,
+        contract_yaml_str=f"""
+            columns:
+              - name: country
+                invalid_values: ['NL']
+                valid_reference_data:
+                  dataset: {data_source_test_helper.build_dqn(referenced_table)}
+                  column: country_code
+                checks:
+                  - invalid:
+        """,
+    )
+    check_result: CheckResult = contract_verification_result.check_results[0]
+    assert get_diagnostic_value(check_result, "invalid_count") == 2
+    assert get_diagnostic_value(check_result, "invalid_percent") == 2 * 100 / 3
+    assert get_diagnostic_value(check_result, "check_rows_tested") == 3
