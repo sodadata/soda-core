@@ -10,12 +10,12 @@ from soda_core.common.utils import strtobool
 
 logger: logging.Logger = soda_logger
 
-# The environment variable with which whoever runs Soda lets contracts resolve ${env.NAME}. Off unless it is true.
+# The environment variable with which whoever runs Soda lets contracts, and other kinds that parse as one such as
+# data standards, resolve ${env.NAME}. Off unless it is true.
 CONTRACT_USE_ENV_VARS_ENV_VAR: str = "SODA_CONTRACT_USE_ENV_VARS"
-# How to turn it on, added to the error for a ${env.NAME} that a contract field did not resolve.
+# How to turn it on, added to the error for a ${env.NAME} that a field did not resolve.
 USE_ENV_VARS_HINT: str = (
-    f"To resolve it in contract fields, set the environment variable {CONTRACT_USE_ENV_VARS_ENV_VAR}=true where Soda "
-    f"runs."
+    f"To resolve it, set the environment variable {CONTRACT_USE_ENV_VARS_ENV_VAR}=true where Soda runs."
 )
 
 # The telemetry variables whose unrecognised value was already reported, so each is reported once per process.
@@ -78,8 +78,9 @@ class EnvConfigHelper:
 
     @property
     def soda_contract_use_env_vars(self) -> bool:
-        # Whether ${env.NAME} in a contract's fields resolves against the environment of this process. Off unless
-        # whoever runs Soda sets it to true: a contract that resolves them can read every variable of this process.
+        # Whether ${env.NAME} in the fields of a contract, or of a kind that parses as one, resolves against the
+        # environment of this process. Off unless whoever runs Soda sets it to true: a file that resolves them can
+        # read every variable of this process.
         # A value strtobool doesn't know reads as off.
         try:
             return bool(strtobool(os.getenv(CONTRACT_USE_ENV_VARS_ENV_VAR, "false").strip()))

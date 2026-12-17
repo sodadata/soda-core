@@ -107,7 +107,7 @@ class ContractYaml(CheckCollectionYaml):
         use_env_vars: bool = EnvConfigHelper().soda_contract_use_env_vars
         if use_env_vars:
             logger.warning(
-                f"{CONTRACT_USE_ENV_VARS_ENV_VAR} is on: ${{env.NAME}} in this contract resolves against the "
+                f"{CONTRACT_USE_ENV_VARS_ENV_VAR} is on: ${{env.NAME}} in this file resolves against the "
                 f"environment variables of this process. That is a potential security risk: a contract can read any "
                 f"of them, secrets included, and leak it through a query, a result or a log. Turn it on only for "
                 f"contracts whose authors you trust with this environment."

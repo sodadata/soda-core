@@ -6,11 +6,14 @@ import logging
 
 import duckdb
 import pytest
+from helpers.scope_test_kinds import SCOPE_UNSUPPORTED_KIND
 from helpers.test_functions import dedent_and_strip
 from helpers.yaml_parsing_helpers import parse_contract
+from soda_core.check_collections.session import execute_check_collections
 from soda_core.cli.exit_codes import ExitCode
 from soda_core.cli.handlers.contract import handle_test_contract
 from soda_core.common.logs import Logs
+from soda_core.common.yaml import ContractYamlSource
 from soda_core.contracts.api import publish_api
 from soda_core.contracts.api import test_contract as validate_contract  # not a test of this module
 from soda_core.contracts.api import verify_api
@@ -322,3 +325,32 @@ def test_publish_contract_resolves_env_only_with_the_switch(env_vars: dict, tmp_
 
     env_vars[USE_ENV_VARS] = "true"
     assert env_errors() == []
+
+
+def test_another_kind_resolves_env_only_with_the_switch(env_vars: dict, tmp_path):
+    """A kind that parses with ContractYaml, as a data standard does, run the way its API runs it: through the
+    session, without a Logs of the caller. Off, the file ends in ERROR and no query runs with the placeholder."""
+    env_vars.pop(USE_ENV_VARS, None)
+    env_vars["MY_ID"] = "2"
+    yaml_str = f"kind: {SCOPE_UNSUPPORTED_KIND}\n" + dedent_and_strip(_ENV_ORDERS_CONTRACT)
+
+    def verify():
+        connection = duckdb.connect(":memory:")
+        connection.execute("CREATE TABLE main.orders (id INTEGER)")
+        connection.execute("INSERT INTO main.orders VALUES (1), (2)")
+        return execute_check_collections(
+            yaml_sources=[ContractYamlSource.from_str(yaml_str=yaml_str)],
+            data_source_impl=DuckDBDataSourceImpl.from_existing_cursor(connection, name="ds"),
+            expected_kinds={SCOPE_UNSUPPORTED_KIND},
+        )
+
+    switched_off = verify()
+    assert switched_off.has_errors
+    assert "Environment variable 'MY_ID' was not resolved" in switched_off.get_errors_str()
+    assert [check_result for result in switched_off.results for check_result in result.check_results] == []
+
+    env_vars[USE_ENV_VARS] = "true"
+    switched_on = verify()
+    assert not switched_on.has_errors
+    assert switched_on.is_passed
+    assert any(USE_ENV_VARS in line for line in switched_on.get_logs())
