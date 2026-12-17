@@ -118,7 +118,7 @@ def execute_check_collections(
     before the session sets no file's status. The session keeps those records
     once and adds them to every upload and failure mark it or a file sends,
     ahead of the upload's own records. A single yaml uses ``logs`` itself.
-    Without ``logs``, each impl builds its own.
+    Without ``logs``, each file gets its own, built before the file is parsed.
 
     ``expected_kinds`` is an opt-in set of permitted top-level ``kind:``
     values. When set, the executor reads each yaml's ``kind:`` in phase 1
@@ -180,7 +180,9 @@ def execute_check_collections(
     pre_session_records: list[LogRecord] = list(logs.get_log_records()) if child_logs_per_file else []
     for yaml_source in yaml_sources:
         impl_class: Optional[type[CheckCollectionImpl]] = None
-        impl_logs: Optional[Logs] = logs.child() if child_logs_per_file else logs
+        # Without the caller's ``logs`` the file gets its own here, not in its impl: an error logged while the YAML
+        # is parsed, such as a variable that was not resolved, then ends the file in ERROR instead of being lost.
+        impl_logs: Logs = logs.child() if child_logs_per_file else (logs if logs is not None else Logs())
         try:
             # Parse the YAML once for kind dispatch; reuse the parsed
             # object inside the subtype's ``yaml_class.parse(...)`` so the

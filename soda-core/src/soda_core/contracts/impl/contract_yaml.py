@@ -9,6 +9,7 @@ from typing import Any, Optional
 from soda_core.check_collections.base import CheckCollectionYaml
 from soda_core.common.data_source_impl import DataSourceImpl
 from soda_core.common.datetime_conversions import convert_datetime_to_str, convert_str_to_datetime
+from soda_core.common.env_config_helper import CONTRACT_USE_ENV_VARS_ENV_VAR, USE_ENV_VARS_HINT, EnvConfigHelper
 from soda_core.common.exceptions import ContractParserException
 from soda_core.common.logging_constants import Emoticons, ExtraKeys, soda_logger
 from soda_core.common.logs import Location
@@ -102,8 +103,20 @@ class ContractYaml(CheckCollectionYaml):
             if f_convert_str_to_datetime(now_value) is None:
                 logger.error(f"Variable 'NOW' must be a correct ISO 8601 timestamp format: {now_value}")
 
+        # ${env.*} stays unresolved, with an error, unless whoever runs Soda turned it on in the environment.
+        use_env_vars: bool = EnvConfigHelper().soda_contract_use_env_vars
+        if use_env_vars:
+            logger.warning(
+                f"{CONTRACT_USE_ENV_VARS_ENV_VAR} is on: ${{env.NAME}} in this file resolves against the "
+                f"environment variables of this process. That is a potential security risk: a contract can read any "
+                f"of them, secrets included, and leak it through a query, a result or a log. Turn it on only for "
+                f"contracts whose authors you trust with this environment."
+            )
         self.yaml_source.resolve_on_read_value(
-            resolved_variable_values=self.resolved_variable_values, soda_values=soda_variable_values, use_env_vars=True
+            resolved_variable_values=self.resolved_variable_values,
+            soda_values=soda_variable_values,
+            use_env_vars=use_env_vars,
+            env_vars_hint=USE_ENV_VARS_HINT,
         )
 
         self.dataset = self.yaml_object.read_dataset_identifier("dataset")
@@ -224,6 +237,7 @@ class ContractYaml(CheckCollectionYaml):
                 variable_values=variable_values,
                 soda_variable_values=soda_variable_values,
                 use_env_vars=False,
+                env_vars_hint="Variable defaults never resolve environment variables.",
             )
 
             # Remove current variable from the processing stack

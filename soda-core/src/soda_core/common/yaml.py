@@ -96,6 +96,7 @@ class YamlSource:
         self.resolve_on_read_variable_values: Optional[dict[str, str]] = None
         self.resolve_on_read_soda_variable_values: Optional[dict[str, str]] = None
         self.resolve_on_read_use_env_vars: bool = True
+        self.resolve_on_read_env_vars_hint: Optional[str] = None
         # Keys whose values are read as written, never with their variables resolved.
         self.unresolved_keys: set[str] = set()
 
@@ -176,11 +177,13 @@ class YamlSource:
         resolved_variable_values: Optional[dict[str, str]],
         soda_values: Optional[dict[str, str]],
         use_env_vars: bool,
+        env_vars_hint: Optional[str] = None,
     ):
         self.resolve_on_read = True
         self.resolve_on_read_variable_values = resolved_variable_values
         self.resolve_on_read_soda_variable_values = soda_values
         self.resolve_on_read_use_env_vars = use_env_vars
+        self.resolve_on_read_env_vars_hint = env_vars_hint
 
     def parse(self) -> YamlObject:
         self._ensure_yaml_str()
@@ -319,6 +322,9 @@ class YamlValue:
             soda_variable_values=self.yaml_source.resolve_on_read_soda_variable_values,
             use_env_vars=self.yaml_source.resolve_on_read_use_env_vars,
             location=location,
+            # A contract that may resolve them must not lose a filter or a threshold to a variable that is not set.
+            report_unset_env_vars=True,
+            env_vars_hint=self.yaml_source.resolve_on_read_env_vars_hint,
         )
 
     @classmethod
@@ -641,6 +647,8 @@ class VariableResolver:
         soda_variable_values: Optional[dict[str, str]] = None,
         use_env_vars: bool = True,
         location: Optional[Location] = None,
+        report_unset_env_vars: bool = False,
+        env_vars_hint: Optional[str] = None,
     ) -> str:
         if isinstance(source_text, str):
             # First pass: sometimes the value is just the variable with quotes. If so, we can just return the value directly, no casting to string needed.
@@ -656,6 +664,8 @@ class VariableResolver:
                     soda_variable_values=soda_variable_values,
                     use_env_vars=use_env_vars,
                     location=location,
+                    report_unset_env_vars=report_unset_env_vars,
+                    env_vars_hint=env_vars_hint,
                 )
 
             # Otherwise do a regex replace for all variable patterns in the string, which may be mixed with other text.
@@ -668,6 +678,8 @@ class VariableResolver:
                     soda_variable_values=soda_variable_values,
                     use_env_vars=use_env_vars,
                     location=location,
+                    report_unset_env_vars=report_unset_env_vars,
+                    env_vars_hint=env_vars_hint,
                 ),
                 string=source_text,
             )
@@ -683,6 +695,8 @@ class VariableResolver:
         soda_variable_values: Optional[dict[str, str]],
         use_env_vars: bool,
         location: Optional[Location] = None,
+        report_unset_env_vars: bool = False,
+        env_vars_hint: Optional[str] = None,
     ) -> str:
         if namespace == "soda" and variable in cls.RESERVED_SODA_TEMPLATE_SLOTS:
             return f"${{soda.{variable}}}"
@@ -693,6 +707,8 @@ class VariableResolver:
             soda_variable_values=soda_variable_values,
             use_env_vars=use_env_vars,
             location=location,
+            report_unset_env_vars=report_unset_env_vars,
+            env_vars_hint=env_vars_hint,
         )
         # If the variable is not found, return the original expression. Cast to string in case the value is a number so that we can re-insert it into the text.
         return str(value) if isinstance(value, str) or isinstance(value, Number) else f"${{{namespace}.{variable}}}"
@@ -706,6 +722,8 @@ class VariableResolver:
         soda_variable_values: Optional[dict[str, str]],
         use_env_vars: bool = True,
         location: Optional[Location] = None,
+        report_unset_env_vars: bool = False,
+        env_vars_hint: Optional[str] = None,
     ) -> Optional[str]:
         if namespace == "var":
             if not isinstance(variable_values, dict) or variable not in variable_values:
@@ -725,13 +743,20 @@ class VariableResolver:
                 return soda_variable_values[variable]
         elif namespace == "env":
             if use_env_vars:
-                return os.getenv(variable) if variable in os.environ else None
+                if variable in os.environ:
+                    return os.getenv(variable)
+                if report_unset_env_vars:
+                    logger.error(
+                        msg=f"Environment variable '{variable}' is not set",
+                        extra={ExtraKeys.LOCATION: location} if location else None,
+                    )
             else:
+                message: str = (
+                    f"Environment variable '{variable}' was not resolved: resolving environment variables is off by "
+                    f"default."
+                )
                 logger.error(
-                    msg=(
-                        f"Environment variable '{variable}' will not be resolved because environment variables are "
-                        f"not supported inside contract."
-                    ),
+                    msg=f"{message} {env_vars_hint}" if env_vars_hint else message,
                     extra={ExtraKeys.LOCATION: location} if location else None,
                 )
         return None
