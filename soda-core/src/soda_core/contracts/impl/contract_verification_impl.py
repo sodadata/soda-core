@@ -1748,7 +1748,15 @@ class MetricImpl:
         hash_builder: ConsistentHashBuilder = ConsistentHashBuilder(hash_string_length=8)
         id_properties: dict[str, any] = self._get_id_properties()
         for k, v in id_properties.items():
-            hash_builder.add_property(k, v)
+            # Repr-encode list values: the hash builder concatenates list
+            # elements without separators or type tags, so [1, 23] and
+            # [12, 3] (or ["ab", "c"] and ["a", "bc"], or ["a", None] and
+            # ["a"]) hashed identically and the metrics resolver
+            # deduplicated the second metric onto the first one's
+            # measurement. Repr preserves element boundaries and types.
+            # Check and dataset identities do not go through here and are
+            # unchanged; absent (None) properties still contribute nothing.
+            hash_builder.add_property(k, repr(v) if isinstance(v, list) else v)
         return hash_builder.get_hash()
 
     def _get_id_properties(self) -> dict[str, any]:

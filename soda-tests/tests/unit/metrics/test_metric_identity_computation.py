@@ -423,3 +423,46 @@ class _StubContractImpl:
 
 def _stub_contract_impl():
     return _StubContractImpl()
+
+
+def _metric_id_with_missing_values(missing_values):
+    from soda_core.contracts.impl.contract_verification_impl import MetricImpl
+
+    metric = object.__new__(MetricImpl)
+    metric.scope = None
+    metric.type = "missing_count"
+    metric.data_source_impl = None
+    metric.dataset_identifier = SimpleNamespace(dataset_name="people")
+    metric.column_impl = SimpleNamespace(column_yaml=SimpleNamespace(name="age"))
+    metric.check_filter = None
+    metric.missing_and_validity = SimpleNamespace(
+        missing_values=missing_values,
+        missing_format=None,
+        invalid_values=None,
+        invalid_format=None,
+        valid_values=None,
+        valid_format=None,
+        valid_min=None,
+        valid_max=None,
+        valid_length=None,
+        valid_min_length=None,
+        valid_max_length=None,
+        valid_reference_data=None,
+    )
+    metric.column_expression = None
+    return metric._build_id()
+
+
+def test_metric_identity_distinguishes_list_value_boundaries():
+    """[1, 23] and [12, 3] are different missing-value sets and must not share a metric id.
+
+    The hash builder concatenated list elements without separators, so both
+    hashed the same byte stream and the second check was deduplicated onto
+    the first check's measurement.
+    """
+    assert _metric_id_with_missing_values([1, 23]) != _metric_id_with_missing_values([12, 3])
+    assert _metric_id_with_missing_values(["ab", "c"]) != _metric_id_with_missing_values(["a", "bc"])
+    assert _metric_id_with_missing_values([1]) != _metric_id_with_missing_values(["1"])
+    assert _metric_id_with_missing_values(["a", None]) != _metric_id_with_missing_values(["a"])
+    # Absent list properties hash exactly as before this change.
+    assert _metric_id_with_missing_values(None) == "190a9b0d"
