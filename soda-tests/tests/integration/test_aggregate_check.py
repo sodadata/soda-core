@@ -450,10 +450,12 @@ def test_aggregate_sum_excludes_missing_and_invalid_rows(data_source_test_helper
                 invalid_values: [99]
                 checks:
                   - aggregate:
+                      qualifier: sum
                       function: sum
                       threshold:
                         must_be: 10
                   - aggregate:
+                      qualifier: avg
                       function: avg
                       threshold:
                         must_be: 10
