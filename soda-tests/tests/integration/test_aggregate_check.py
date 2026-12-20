@@ -418,3 +418,47 @@ def test_aggregate_function_on_text_column_is_not_evaluated(data_source_test_hel
         "Aggregate function 'max' returned str 'USA', not a finite number"
         in contract_verification_result.get_errors_str()
     )
+
+
+def test_aggregate_sum_excludes_missing_and_invalid_rows(data_source_test_helper: DataSourceTestHelper):
+    """Rows that are missing or invalid do not contribute to the aggregate.
+
+    End-to-end version of the #3048 reproduction (reported by
+    @dennis123dennis): with ``missing_values: [-1]`` and
+    ``invalid_values: [99]``, the sum over (10, -1, 99) must be 10, not
+    108. The filter used to be ``NOT(missing AND invalid)``, which only
+    excludes a row that is both at once, so both sentinel values leaked
+    into the aggregate. Complements the SQL-generation unit tests in
+    ``tests/unit/check_types/impl/test_aggregate_check_impl.py``; the
+    integration-test approach follows the complementary coverage in
+    #3077 by @longbuivan.
+    """
+    test_table = data_source_test_helper.ensure_test_table(
+        TestTableSpecification.builder()
+        .table_purpose("aggregate_missing_invalid")
+        .column_integer("balance")
+        .rows(rows=[(10,), (-1,), (99,)])
+        .build()
+    )
+
+    contract_verification_result: ContractVerificationResult = data_source_test_helper.assert_contract_pass(
+        test_table=test_table,
+        contract_yaml_str="""
+            columns:
+              - name: balance
+                missing_values: [-1]
+                invalid_values: [99]
+                checks:
+                  - aggregate:
+                      function: sum
+                      threshold:
+                        must_be: 10
+                  - aggregate:
+                      function: avg
+                      threshold:
+                        must_be: 10
+        """,
+    )
+    sum_result, avg_result = contract_verification_result.check_results
+    assert get_diagnostic_value(sum_result, "sum") == 10
+    assert get_diagnostic_value(avg_result, "avg") == 10
