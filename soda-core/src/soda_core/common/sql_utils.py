@@ -58,6 +58,89 @@ def _is_cte_reference(table: exp.Table, cte_names: frozenset[str], dialect: sqlg
     return _normalized_name(table.this, dialect) in cte_names
 
 
+def _defined_cte_names(with_: exp.With, dialect: sqlglot.Dialect) -> list[str | None]:
+    names = []
+    for cte in with_.expressions:
+        alias = cte.args.get("alias")
+        names.append(
+            _normalized_name(alias.this, dialect) if alias and isinstance(alias.this, exp.Identifier) else None
+        )
+    return names
+
+
+def _cte_body_scope(
+    cte_names: frozenset[str],
+    defined: set[str],
+    names: list[str | None],
+    name: str | None,
+    recursive: bool,
+    implicit_recursive: bool,
+) -> frozenset[str]:
+    body_names = cte_names | defined
+    if recursive:
+        body_names = body_names | {n for n in names if n}
+    elif implicit_recursive and name:
+        body_names = body_names | {name}
+    return frozenset(body_names)
+
+
+def _push_cte_bodies(
+    stack: list[tuple[exp.Expression, frozenset[str]]],
+    with_: exp.With,
+    names: list[str | None],
+    cte_names: frozenset[str],
+    implicit_recursive: bool,
+) -> set[str]:
+    defined: set[str] = set()
+    recursive = bool(with_.args.get("recursive"))
+    for cte, name in zip(with_.expressions, names):
+        scope = _cte_body_scope(cte_names, defined, names, name, recursive, implicit_recursive)
+        stack.append((cte.this, scope))
+        if name:
+            defined.add(name)
+    return defined
+
+
+def _push_non_with_children(
+    stack: list[tuple[exp.Expression, frozenset[str]]],
+    node: exp.Expression,
+    cte_names: frozenset[str],
+) -> None:
+    for key, child in node.args.items():
+        if key not in ("with_", "with"):
+            _push_children(stack, child, cte_names)
+
+
+def _handle_with(
+    stack: list[tuple[exp.Expression, frozenset[str]]],
+    node: exp.Expression,
+    cte_names: frozenset[str],
+    dialect: sqlglot.Dialect,
+    implicit_recursive: bool,
+) -> bool:
+    with_ = node.args.get("with_") or node.args.get("with")
+    if not isinstance(with_, exp.With):
+        return False
+    names = _defined_cte_names(with_, dialect)
+    defined = _push_cte_bodies(stack, with_, names, cte_names, implicit_recursive)
+    _push_non_with_children(stack, node, frozenset(cte_names | defined))
+    return True
+
+
+def _attach_table_source(
+    node: exp.Expression,
+    cte_names: frozenset[str],
+    dialect: sqlglot.Dialect,
+    sampler_limit: Number,
+    sampler_type: SamplerType,
+) -> None:
+    if not isinstance(node, (exp.From, exp.Join)):
+        return
+    target = node.this
+    if isinstance(target, exp.Table) and not _is_cte_reference(target, cte_names, dialect):
+        attach_sample_to_relation(target, sampler_limit, sampler_type)
+
+
 def _attach_samples(
     tree: exp.Expression,
     dialect: sqlglot.Dialect,
@@ -72,8 +155,8 @@ def _attach_samples(
     a CTE's own name is only in scope inside its body when the WITH is
     RECURSIVE, so WITH orders AS (SELECT * FROM orders) samples the inner
     real table. T-SQL has no RECURSIVE keyword and Snowflake makes it
-    optional, so on those dialects every WITH is treated as recursive. Subqueries inherit the scope, and a CTE defined inside a
-    subquery does not leak out of it. Subquery sources are not sampled
+    optional, so on those dialects every WITH is treated as recursive.
+    Subqueries inherit the scope, and a CTE defined inside a subquery does not leak out of it. Subquery sources are not sampled
     themselves, as their inner tables are reached by this same walk. The
     walk uses an explicit stack: long UNION or OR chains nest deeply
     enough to overflow recursion.
@@ -81,35 +164,9 @@ def _attach_samples(
     stack: list[tuple[exp.Expression, frozenset[str]]] = [(tree, frozenset())]
     while stack:
         node, cte_names = stack.pop()
-        with_ = node.args.get("with_") or node.args.get("with")
-        if isinstance(with_, exp.With):
-            names = []
-            for cte in with_.expressions:
-                alias = cte.args.get("alias")
-                names.append(
-                    _normalized_name(alias.this, dialect) if alias and isinstance(alias.this, exp.Identifier) else None
-                )
-            defined: set[str] = set()
-            for cte, name in zip(with_.expressions, names):
-                body_names = cte_names | defined
-                if with_.args.get("recursive"):
-                    body_names = body_names | {n for n in names if n}
-                elif implicit_recursive and name:
-                    body_names = body_names | {name}
-                stack.append((cte.this, frozenset(body_names)))
-                if name:
-                    defined.add(name)
-            main_names = frozenset(cte_names | defined)
-            for key, child in node.args.items():
-                if key not in ("with_", "with"):
-                    _push_children(stack, child, main_names)
+        if _handle_with(stack, node, cte_names, dialect, implicit_recursive):
             continue
-
-        if isinstance(node, (exp.From, exp.Join)):
-            target = node.this
-            if isinstance(target, exp.Table) and not _is_cte_reference(target, cte_names, dialect):
-                attach_sample_to_relation(target, sampler_limit, sampler_type)
-
+        _attach_table_source(node, cte_names, dialect, sampler_limit, sampler_type)
         for child in node.args.values():
             _push_children(stack, child, cte_names)
 
