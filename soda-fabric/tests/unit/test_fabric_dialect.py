@@ -1,6 +1,6 @@
 from soda_core.common.metadata_types import SqlDataType
-from soda_core.common.sql_ast import COUNT, CREATE_TABLE_COLUMN, STAR
-from soda_core.common.sql_dialect import FROM, RANDOM, SELECT
+from soda_core.common.sql_ast import COUNT, CREATE_TABLE_COLUMN, LENGTH, STAR
+from soda_core.common.sql_dialect import COLUMN, FROM, RANDOM, SELECT
 from soda_fabric.common.data_sources.fabric_data_source import FabricSqlDialect
 
 
@@ -13,6 +13,11 @@ def test_random():
 def test_count_renders_as_count_big():
     # Inherits the COUNT_BIG override from SqlServerSqlDialect — guards against accidental regressions.
     assert FabricSqlDialect().build_expression_sql(COUNT(STAR())) == "COUNT_BIG(*)"
+
+
+def test_length_counts_trailing_spaces():
+    # Inherits the trailing-spaces length rendering from SqlServerSqlDialect.
+    assert FabricSqlDialect().build_expression_sql(LENGTH(COLUMN("c"))) == "LEN(REPLACE([c], ' ', '_'))"
 
 
 # ---------------------------------------------------------------------------

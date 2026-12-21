@@ -8,6 +8,7 @@ from soda_core.common.sql_ast import (
     CREATE_INDEX_IF_NOT_EXISTS,
     CREATE_SCHEMA_IF_NOT_EXISTS,
     CREATE_TABLE_COLUMN,
+    LENGTH,
     LIMIT,
     STAR,
 )
@@ -27,6 +28,12 @@ def test_literal_date_pads_year_to_four_digits():
     """C strftime("%Y") drops leading zeros for years < 1000 on glibc; the CAST
     string must always carry a 4-digit, zero-padded year."""
     assert SqlServerSqlDialect().literal(date(200, 12, 17)) == "CAST('0200-12-17' AS DATE)"
+
+
+def test_length_counts_trailing_spaces():
+    # T-SQL LEN excludes trailing spaces ('abc   ' measures 3), so length
+    # checks can false-pass; REPLACE makes LEN count them, CHAR padding too.
+    assert SqlServerSqlDialect().build_expression_sql(LENGTH(COLUMN("c"))) == "LEN(REPLACE([c], ' ', '_'))"
 
 
 def test_count_renders_as_count_big():

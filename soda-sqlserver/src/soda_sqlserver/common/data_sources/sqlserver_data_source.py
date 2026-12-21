@@ -264,7 +264,11 @@ class SqlServerSqlDialect(SqlDialect, sqlglot_dialect="tsql"):
         return create_table_sql
 
     def _build_length_sql(self, length: LENGTH) -> str:
-        return f"LEN({self.build_expression_sql(length.expression)})"
+        # T-SQL LEN excludes trailing spaces, so 'abc   ' measures 3 and
+        # valid_length / valid_max_length can false-pass. Replacing spaces
+        # with a non-space first makes LEN count them (NULL stays NULL;
+        # character count, so no DATALENGTH byte doubling for nvarchar).
+        return f"LEN(REPLACE({self.build_expression_sql(length.expression)}, ' ', '_'))"
 
     def _build_count_sql(self, count: COUNT) -> str:
         # T-SQL COUNT returns INT and overflows above 2,147,483,647 rows. COUNT_BIG is the

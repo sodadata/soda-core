@@ -474,3 +474,49 @@ def test_invalid_check_with_variables_typing(data_source_test_helper: DataSource
         )
         == 0
     )
+
+
+# Trailing spaces are part of a varchar value: 'abc   ' is 6 characters, so
+# valid_max_length: 3 must count it invalid. T-SQL LEN excludes trailing
+# spaces and measured it as 3, false-passing on SQL Server/Synapse/Fabric.
+trailing_spaces_test_table_specification = (
+    TestTableSpecification.builder()
+    .table_purpose("invalid_trailing_spaces")
+    .column_varchar("value")
+    .rows(
+        rows=[
+            ("abc   ",),
+            ("abc",),
+            (None,),
+            ("",),
+        ]
+    )
+    .build()
+)
+
+
+def test_valid_max_length_counts_trailing_spaces(data_source_test_helper: DataSourceTestHelper):
+    test_table = data_source_test_helper.ensure_test_table(trailing_spaces_test_table_specification)
+
+    data_source_test_helper.enable_soda_cloud_mock(
+        [
+            MockResponse(status_code=200, json_object={"fileId": "a81bc81b-dead-4e5d-abff-90865d1e13b1"}),
+        ]
+    )
+
+    contract_verification_result: ContractVerificationResult = data_source_test_helper.assert_contract_fail(
+        test_table=test_table,
+        contract_yaml_str="""
+            columns:
+              - name: value
+                checks:
+                  - invalid:
+                      valid_max_length: 3
+        """,
+    )
+    assert (
+        get_diagnostic_value(
+            check_result=contract_verification_result.check_results[0], diagnostic_name="invalid_count"
+        )
+        == 1
+    )
