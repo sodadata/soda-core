@@ -64,9 +64,13 @@ def pod_env(monkeypatch):
 @pytest.fixture
 def credential_cls():
     """WorkloadIdentityCredential mocked; DefaultAzureCredential made to fail if anything constructs it."""
-    with patch("azure.identity.WorkloadIdentityCredential") as cls, patch(
-        "azure.identity.DefaultAzureCredential", side_effect=AssertionError("DefaultAzureCredential must not be used")
-    ) as default_cls:
+    with (
+        patch("azure.identity.WorkloadIdentityCredential") as cls,
+        patch(
+            "azure.identity.DefaultAzureCredential",
+            side_effect=AssertionError("DefaultAzureCredential must not be used"),
+        ) as default_cls,
+    ):
         cls.return_value.get_token.return_value = SimpleNamespace(token=TOKEN, expires_on=0)
         cls.default_cls = default_cls
         yield cls
