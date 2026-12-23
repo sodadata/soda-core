@@ -913,22 +913,22 @@ class MissingAndValidity:
         if not column_defaults:
             return
 
-        check_has_missing: bool = self.has_missing_configurations()
-        self.missing_values = self.missing_values if check_has_missing else column_defaults.missing_values
-        self.missing_format = self.missing_format if check_has_missing else column_defaults.missing_format
-
-        check_has_validity: bool = self.has_validity_configurations()
-        self.invalid_values = self.invalid_values if check_has_validity else column_defaults.invalid_values
-        self.invalid_format = self.invalid_format if check_has_validity else column_defaults.invalid_format
-        self.valid_values = self.valid_values if check_has_validity else column_defaults.valid_values
-        self.valid_format = self.valid_format if check_has_validity else column_defaults.valid_format
-        self.valid_min = self.valid_min if check_has_validity else column_defaults.valid_min
-        self.valid_max = self.valid_max if check_has_validity else column_defaults.valid_max
-        self.valid_length = self.valid_length if check_has_validity else column_defaults.valid_length
-        self.valid_min_length = self.valid_min_length if check_has_validity else column_defaults.valid_min_length
-        self.valid_max_length = self.valid_max_length if check_has_validity else column_defaults.valid_max_length
-        self.valid_reference_data = (
-            self.valid_reference_data if check_has_validity else column_defaults.valid_reference_data
+        # Defaults apply per field: setting one field on the check must not drop
+        # the other fields defined on the column. A field set on the check wins
+        # over the column default for that field.
+        self.missing_values = self.__apply_default(self.missing_values, column_defaults.missing_values)
+        self.missing_format = self.__apply_default(self.missing_format, column_defaults.missing_format)
+        self.invalid_values = self.__apply_default(self.invalid_values, column_defaults.invalid_values)
+        self.invalid_format = self.__apply_default(self.invalid_format, column_defaults.invalid_format)
+        self.valid_values = self.__apply_default(self.valid_values, column_defaults.valid_values)
+        self.valid_format = self.__apply_default(self.valid_format, column_defaults.valid_format)
+        self.valid_min = self.__apply_default(self.valid_min, column_defaults.valid_min)
+        self.valid_max = self.__apply_default(self.valid_max, column_defaults.valid_max)
+        self.valid_length = self.__apply_default(self.valid_length, column_defaults.valid_length)
+        self.valid_min_length = self.__apply_default(self.valid_min_length, column_defaults.valid_min_length)
+        self.valid_max_length = self.__apply_default(self.valid_max_length, column_defaults.valid_max_length)
+        self.valid_reference_data = self.__apply_default(
+            self.valid_reference_data, column_defaults.valid_reference_data
         )
 
     def has_missing_configurations(self) -> bool:
