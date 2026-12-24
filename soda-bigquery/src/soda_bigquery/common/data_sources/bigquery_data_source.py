@@ -675,17 +675,18 @@ class BigQuerySqlDialect(SqlDialect, sqlglot_dialect="bigquery"):
     def supports_data_type_datetime_precision(self) -> bool:
         return False
 
-    # BigQuery's NUMERIC / BIGNUMERIC are fixed-precision (no per-column tuning),
-    # so INFORMATION_SCHEMA.COLUMNS doesn't expose NUMERIC_PRECISION / NUMERIC_SCALE.
-    # Hard-code BigQuery's documented values so consumers of the column metadata
-    # (e.g. cross-source CREATE TABLE on dialects that *do* require explicit
-    # precision/scale) carry the correct decimal scale through; otherwise a
-    # `numeric` column on the target defaults to scale 0 and silently truncates
-    # the fractional part of every value.
+    # INFORMATION_SCHEMA.COLUMNS doesn't expose NUMERIC_PRECISION / NUMERIC_SCALE
+    # as separate columns; the parameters ride in the data_type string itself
+    # (NUMERIC(10, 2), STRING(10)). Parse them out so consumers of the column
+    # metadata (e.g. cross-source CREATE TABLE on dialects that *do* require
+    # explicit precision/scale) carry the correct decimal scale through;
+    # otherwise a `numeric` column on the target defaults to scale 0 and
+    # silently truncates the fractional part of every value. Bare NUMERIC /
+    # BIGNUMERIC fall back to BigQuery's documented defaults.
     #
     # Note: these overrides intentionally bypass the base layer's
-    # `data_type_has_parameter_numeric_*` / `supports_data_type_numeric_*` gates
-    # (both return False for BigQuery in the CREATE TABLE path). The asymmetry
+    # `supports_data_type_*` gates (all False for BigQuery in the CREATE TABLE
+    # path). The asymmetry
     # is source-vs-target: BigQuery-as-source needs to *carry* the precision so
     # downstream target dialects that do require it can render correctly, even
     # though BigQuery-as-target would never render it itself.
@@ -694,20 +695,54 @@ class BigQuerySqlDialect(SqlDialect, sqlglot_dialect="bigquery"):
     _BIGQUERY_BIGNUMERIC_PRECISION = 76
     _BIGQUERY_BIGNUMERIC_SCALE = 38
 
+    def data_type_has_parameter_character_maximum_length(self, data_type_name) -> bool:
+        return super().data_type_has_parameter_character_maximum_length(data_type_name) or (
+            self.format_metadata_data_type(data_type_name).lower() in ["string", "bytes"]
+        )
+
+    def data_type_has_parameter_numeric_precision(self, data_type_name) -> bool:
+        return super().data_type_has_parameter_numeric_precision(data_type_name) or (
+            self.format_metadata_data_type(data_type_name).lower() in ["bignumeric", "bigdecimal"]
+        )
+
+    def data_type_has_parameter_numeric_scale(self, data_type_name) -> bool:
+        return super().data_type_has_parameter_numeric_scale(data_type_name) or (
+            self.format_metadata_data_type(data_type_name).lower() in ["bignumeric", "bigdecimal"]
+        )
+
+    def _extract_data_type_parameters(self, row, columns) -> tuple[str, tuple[int, ...]]:
+        """Split a metadata data_type like ``NUMERIC(10, 2)`` into name and parameters."""
+        raw_data_type: str = self.extract_data_type_name(row, columns).strip().lower()
+        match = re.fullmatch(r"([a-z]+)(?:\(\s*(\d+)\s*(?:,\s*(\d+)\s*)?\))?", raw_data_type)
+        if not match:
+            return raw_data_type, ()
+        parameters = tuple(int(parameter) for parameter in match.groups()[1:] if parameter is not None)
+        return match.group(1), parameters
+
+    def extract_character_maximum_length(self, row, columns) -> Optional[int]:
+        data_type_name, parameters = self._extract_data_type_parameters(row, columns)
+        if data_type_name in ("string", "bytes") and parameters:
+            return parameters[0]
+        return super().extract_character_maximum_length(row, columns)
+
     def extract_numeric_precision(self, row, columns) -> Optional[int]:
-        data_type_name: str = self.extract_data_type_name(row, columns).lower()
+        data_type_name, parameters = self._extract_data_type_parameters(row, columns)
         if data_type_name == "numeric":
-            return self._BIGQUERY_NUMERIC_PRECISION
+            return parameters[0] if parameters else self._BIGQUERY_NUMERIC_PRECISION
         if data_type_name == "bignumeric":
-            return self._BIGQUERY_BIGNUMERIC_PRECISION
+            return parameters[0] if parameters else self._BIGQUERY_BIGNUMERIC_PRECISION
         return super().extract_numeric_precision(row, columns)
 
     def extract_numeric_scale(self, row, columns) -> Optional[int]:
-        data_type_name: str = self.extract_data_type_name(row, columns).lower()
+        data_type_name, parameters = self._extract_data_type_parameters(row, columns)
         if data_type_name == "numeric":
-            return self._BIGQUERY_NUMERIC_SCALE
+            if len(parameters) > 1:
+                return parameters[1]
+            return 0 if parameters else self._BIGQUERY_NUMERIC_SCALE
         if data_type_name == "bignumeric":
-            return self._BIGQUERY_BIGNUMERIC_SCALE
+            if len(parameters) > 1:
+                return parameters[1]
+            return 0 if parameters else self._BIGQUERY_BIGNUMERIC_SCALE
         return super().extract_numeric_scale(row, columns)
 
     def sql_expr_timestamp_literal(self, datetime_in_iso8601: str) -> str:
