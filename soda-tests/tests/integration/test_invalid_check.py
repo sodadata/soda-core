@@ -140,6 +140,30 @@ def test_valid_values_with_null(data_source_test_helper: DataSourceTestHelper):
     )
 
 
+def test_column_valid_values_kept_when_check_adds_validity_field(data_source_test_helper: DataSourceTestHelper):
+    # The check adds valid_min_length; the column's valid_values must still apply,
+    # so 'X' is invalid even though its length is fine.
+    test_table = data_source_test_helper.ensure_test_table(test_table_specification)
+
+    contract_verification_result: ContractVerificationResult = data_source_test_helper.assert_contract_fail(
+        test_table=test_table,
+        contract_yaml_str=f"""
+            columns:
+              - name: id
+                valid_values: ['1', '2', '3']
+                checks:
+                  - invalid:
+                      valid_min_length: 1
+        """,
+    )
+    assert (
+        get_diagnostic_value(
+            check_result=contract_verification_result.check_results[0], diagnostic_name="invalid_count"
+        )
+        == 1
+    )
+
+
 def test_valid_values_with_null_warn(data_source_test_helper: DataSourceTestHelper):
     test_table = data_source_test_helper.ensure_test_table(test_table_specification)
 
