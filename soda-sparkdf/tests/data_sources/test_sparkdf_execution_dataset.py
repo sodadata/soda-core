@@ -59,9 +59,7 @@ def _register_view(spark: SparkSession, name: str) -> None:
 
 def _contract(name: str, extra_checks: str = "") -> str:
     # Passes on the DataFrame's 5 rows, fails on the table's 3.
-    return (
-        dedent(
-            f"""
+    return dedent(f"""
         dataset: {DATA_SOURCE_NAME}/spark_catalog/default/{name}
         columns:
           - name: id
@@ -75,10 +73,7 @@ def _contract(name: str, extra_checks: str = "") -> str:
                 must_be: 5
           - failed_rows:
               expression: amount < 0
-        """
-        ).strip()
-        + extra_checks
-    )
+        """).strip() + extra_checks
 
 
 def _publish(soda_cloud: MockSodaCloud, data_source, contract: str, execution_dataset: Optional[str]):
@@ -179,8 +174,7 @@ def test_a_reference_to_the_contracts_own_dataset_reads_the_view(spark, data_sou
     _create_table(spark, name)
     _register_view(spark, name)
     dataset: str = f"{DATA_SOURCE_NAME}/spark_catalog/default/{name}"
-    contract: str = dedent(
-        f"""
+    contract: str = dedent(f"""
         dataset: {dataset}
         columns:
           - name: id
@@ -190,8 +184,7 @@ def test_a_reference_to_the_contracts_own_dataset_reads_the_view(spark, data_sou
                     dataset: {dataset}
                     column: id
           - name: amount
-        """
-    ).strip()
+        """).strip()
     result = verify_contract_locally(
         data_sources=[data_source],
         contract_file_path=write_contract(name, contract),

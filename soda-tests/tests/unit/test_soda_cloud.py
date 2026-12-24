@@ -85,14 +85,12 @@ test_table_specification = (
     .build()
 )
 
-YAML_SOURCE: SodaCloudYamlSource = SodaCloudYamlSource.from_str(
-    """
+YAML_SOURCE: SodaCloudYamlSource = SodaCloudYamlSource.from_str("""
 soda_cloud:
   host: dev.sodadata.io
   api_key_id: some_key_id
   api_key_secret: some_key_secret
-"""
-)
+""")
 
 # The headers every request to Soda Cloud starts from (SodaCloud.headers).
 EXPECTED_DEFAULT_REQUEST_HEADERS: dict[str, str] = {
@@ -113,12 +111,10 @@ def test_soda_cloud_from_yaml_source_with_api_key_auth():
 
 def test_soda_cloud_from_yaml_source_with_token_auth():
     os.environ.update({"SODA_CLOUD_TOKEN": "some_token"})
-    yaml_source = SodaCloudYamlSource.from_str(
-        """
+    yaml_source = SodaCloudYamlSource.from_str("""
         soda_cloud:
           host: dev.sodadata.io
-        """
-    )
+        """)
     try:
         soda_cloud = SodaCloud.from_yaml_source(yaml_source, provided_variable_values={})
         assert not soda_cloud.api_key_id
@@ -618,17 +614,11 @@ def test_publish_contract():
     ]
     mock_cloud = MockSodaCloud(responses)
 
-    res = mock_cloud.publish_contract(
-        ContractYaml.parse(
-            ContractYamlSource.from_str(
-                f"""
+    res = mock_cloud.publish_contract(ContractYaml.parse(ContractYamlSource.from_str(f"""
             dataset: test/some/schema/CUSTOMERS
             columns:
             - name: id
-        """
-            )
-        )
-    )
+        """)))
 
     assert isinstance(res, ContractPublicationResult)
 
@@ -651,15 +641,11 @@ def test_verify_contract_on_runner_permission_check():
     mock_cloud = MockSodaCloud(responses)
 
     res = mock_cloud.verify_contract_on_runner(
-        ContractYaml.parse(
-            ContractYamlSource.from_str(
-                f"""
+        ContractYaml.parse(ContractYamlSource.from_str(f"""
             dataset: test/some/schema/CUSTOMERS
             columns:
             - name: id
-        """
-            )
-        ),
+        """)),
         variables={},
         blocking_timeout_in_minutes=60,
         publish_results=False,
@@ -693,15 +679,11 @@ def test_verify_contract_on_agent_permission_check_deprecated():
 
     with pytest.warns(DeprecationWarning, match="verify_contract_on_agent"):
         res = mock_cloud.verify_contract_on_agent(
-            ContractYaml.parse(
-                ContractYamlSource.from_str(
-                    f"""
+            ContractYaml.parse(ContractYamlSource.from_str(f"""
                 dataset: test/some/schema/CUSTOMERS
                 columns:
                 - name: id
-            """
-                )
-            ),
+            """)),
             variables={},
             blocking_timeout_in_minutes=60,
             publish_results=False,
@@ -1249,8 +1231,9 @@ def test_migration_poll_status_retries_a_poll_that_did_not_complete_or_carried_n
         MockResponse(json_object={}),
         MockResponse(json_object={"migration": {"state": MigrationStatus.COMPLETED_MIGRATION.value}}),
     ]
-    with mock.patch.object(soda_cloud, "_get_migration_status", side_effect=polls), mock.patch(
-        "soda_core.common.soda_cloud.sleep"
+    with (
+        mock.patch.object(soda_cloud, "_get_migration_status", side_effect=polls),
+        mock.patch("soda_core.common.soda_cloud.sleep"),
     ):
         assert soda_cloud.migration_poll_status("migration-id") == MigrationStatus.COMPLETED_MIGRATION
 
