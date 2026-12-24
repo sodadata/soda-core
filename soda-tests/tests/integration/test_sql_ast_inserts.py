@@ -345,7 +345,7 @@ def test_large_insert_test_table(data_source_test_helper: DataSourceTestHelper):
     select_sql = sql_dialect.build_select_sql(
         [
             SELECT([COLUMN("id"), COLUMN("id2"), COLUMN("my_value")]),
-            FROM(my_table_name[1:-1] if sql_dialect.is_quoted(my_table_name) else my_table_name),
+            FROM(sql_dialect.get_from_name_from_qualified_name(my_table_name)),
         ]
     )
     result: QueryResult = data_source_test_helper.data_source_impl.execute_query(select_sql)
@@ -392,7 +392,7 @@ def test_datetime_microsecond_precision_insert(
                     COLUMN("my_timestamp"),
                 ]
             ),
-            FROM(my_table_name[1:-1] if sql_dialect.is_quoted(my_table_name) else my_table_name),
+            FROM(sql_dialect.get_from_name_from_qualified_name(my_table_name)),
             ORDER_BY_ASC(COLUMN("my_timestamp")),
         ]
     )
@@ -429,7 +429,7 @@ def test_hashing_output_text(data_source_test_helper: DataSourceTestHelper):
     select_sql = sql_dialect.build_select_sql(
         [
             SELECT([COMBINED_HASH([COLUMN("id"), COLUMN("id2"), COLUMN("my_value")])]),
-            FROM(my_table_name[1:-1] if sql_dialect.is_quoted(my_table_name) else my_table_name),
+            FROM(sql_dialect.get_from_name_from_qualified_name(my_table_name)),
         ]
     )
     result: QueryResult = data_source_test_helper.data_source_impl.execute_query(select_sql)
@@ -487,7 +487,7 @@ def test_backslash_ast_insert(data_source_test_helper: DataSourceTestHelper):
         count_sql = sql_dialect.build_select_sql(
             [
                 SELECT(COUNT(STAR())),
-                FROM(table_name[1:-1] if sql_dialect.is_quoted(table_name) else table_name),
+                FROM(sql_dialect.get_from_name_from_qualified_name(table_name)),
             ]
         )
         result: QueryResult = data_source_impl.execute_query(count_sql)
@@ -498,7 +498,7 @@ def test_backslash_ast_insert(data_source_test_helper: DataSourceTestHelper):
         select_sql = sql_dialect.build_select_sql(
             [
                 SELECT([COLUMN(name="id"), COLUMN(name="value")]),
-                FROM(table_name[1:-1] if sql_dialect.is_quoted(table_name) else table_name),
+                FROM(sql_dialect.get_from_name_from_qualified_name(table_name)),
             ]
         )
         result: QueryResult = data_source_impl.execute_query(select_sql)

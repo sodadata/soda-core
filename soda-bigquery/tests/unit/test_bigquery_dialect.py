@@ -460,3 +460,11 @@ def test_column_metadata_keeps_the_raw_type_as_source_data_type(raw_type, expect
 
     assert column.sql_data_type.name == expected_name
     assert column.source_data_type == raw_type
+
+
+def test_quote_default_escapes_a_backtick_with_a_backslash():
+    dialect = BigQuerySqlDialect()
+    assert dialect.quote_default("orders") == "`orders`"
+    assert dialect.quote_default("a`; DROP TABLE t; --") == "`a\\`; DROP TABLE t; --`"
+    # A trailing backslash must not escape the closing backtick.
+    assert dialect.quote_default("a\\") == "`a\\\\`"

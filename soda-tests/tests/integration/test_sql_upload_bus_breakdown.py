@@ -313,7 +313,8 @@ def test_insert_bus_breakdown_dataset(data_source_test_helper: DataSourceTestHel
 
     # Build a select count star query to verify the rows inserted
     select_star_query = sql_dialect.build_select_sql(
-        [SELECT(COUNT(STAR())), FROM(my_table_name[1:-1])]  # Remove the outer quotes, as the table will be quoted again
+        # Without the outer quotes, as FROM quotes the table again
+        [SELECT(COUNT(STAR())), FROM(sql_dialect.get_from_name_from_qualified_name(my_table_name))]
     )
     select_star_result: QueryResult = data_source_impl.execute_query(select_star_query)
     logger.info("Verifying that the number of rows inserted is correct")
