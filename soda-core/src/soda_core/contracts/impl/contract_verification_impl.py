@@ -1861,6 +1861,17 @@ class AggregationMetricImpl(MetricImpl):
     def sql_expression(self) -> SqlExpression:
         pass
 
+    @property
+    def query_where_filter(self) -> Optional[str]:
+        """Filter the aggregation query must apply in WHERE for this metric, if any.
+
+        Most metrics encode their check filter inside sql_expression. A metric whose
+        expression cannot carry the filter returns it here instead, and bundling then
+        keeps it in a query whose WHERE applies it, separate from metrics with a
+        different (or no) query filter.
+        """
+        return None
+
     @abstractmethod
     def sql_condition_expression(self) -> SqlExpression:
         """
@@ -1979,6 +1990,7 @@ class AggregationQuery(Query):
         data_source_impl: Optional[DataSourceImpl],
         logs: Logs,
         metric_aliases: Optional[dict[str, list["AggregationMetricImpl"]]] = None,
+        where_filter: Optional[str] = None,
     ):
         super().__init__(data_source_impl=data_source_impl, metrics=[])
         self.cte: CTE = cte
@@ -1986,6 +1998,7 @@ class AggregationQuery(Query):
         self.dataset_name: str = dataset_name
         self.aggregation_metrics: list[AggregationMetricImpl] = []
         self.data_source_impl: DataSourceImpl = data_source_impl
+        self.where_filter: Optional[str] = where_filter
         self.query_size: int = len(self.build_sql())
         self.logs: Logs = logs
         # canonical_metric.id -> [aliased_metric, ...]. After execute() computes
@@ -2021,6 +2034,8 @@ class AggregationQuery(Query):
             SELECT(field_expressions),
             FROM(self.cte.alias),
         ]
+        if self.where_filter:
+            select.append(WHERE(SqlExpressionStr(self.where_filter)))
         self.sql = self.data_source_impl.sql_dialect.build_select_sql(select)
         return self.sql
 

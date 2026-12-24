@@ -50,3 +50,17 @@ class TestMetricCheckYamlParsing:
         assert "COUNT(*)" in check.query
         assert "FROM my_dataset" in check.query
         assert check.expression is None
+
+    def test_metric_query_with_filter_errors(self, caplog):
+        """filter cannot be applied to a user query, so combining them is an error, not silent."""
+        yaml_str = """
+            dataset: schema/table
+            columns: []
+            checks:
+              - metric:
+                  query: "SELECT COUNT(*) FROM my_dataset"
+                  filter: "status = 'paid'"
+        """
+        with caplog.at_level("ERROR"):
+            parse_check_from_contract(yaml_str)
+        assert "'filter' is not supported with 'query'" in caplog.text
