@@ -167,12 +167,9 @@ def test_apply_sampling_on_nested_subquery_in_join_and_from() -> None:
     assert isinstance(s2.args.get("size"), exp.Literal)
     assert s2.args["size"].this == "7"
 
-    # cte as FROM in outer query
+    # cte as FROM in outer query: already sampled at its definition, even aliased
     cte_table = _get_first_table(tree, "cte")
-    sc = cte_table.args.get("sample")
-    assert isinstance(sc, exp.TableSample)
-    assert isinstance(sc.args.get("size"), exp.Literal)
-    assert sc.args["size"].this == "7"
+    assert cte_table.args.get("sample") is None
 
     # t3 inside derived table in JOIN
     t3 = _get_first_table(tree, "t3")
@@ -181,12 +178,9 @@ def test_apply_sampling_on_nested_subquery_in_join_and_from() -> None:
     assert isinstance(s3.args.get("size"), exp.Literal)
     assert s3.args["size"].this == "7"
 
-    # the derived table itself (SELECT * FROM t3) should also be sampled
+    # the derived table itself is not sampled again, same as a FROM subquery
     subquery = _get_first_subquery_with_alias(tree, "t")
-    sq_sample = subquery.args.get("sample")
-    assert isinstance(sq_sample, exp.TableSample)
-    assert isinstance(sq_sample.args.get("size"), exp.Literal)
-    assert sq_sample.args["size"].this == "7"
+    assert subquery.args.get("sample") is None
 
 
 # ------------------------------
@@ -259,3 +253,159 @@ def test_apply_sampling_complex_query() -> None:
     subquery = _get_first_subquery_with_alias(tree, "subquery")
     subquery_sample = subquery.args.get("sample")
     assert subquery_sample is None
+
+
+def _tables_named(tree: exp.Expression, name: str) -> list[exp.Table]:
+    return [t for t in tree.find_all(exp.Table) if t.name == name]
+
+
+@pytest.mark.parametrize("qualified", ["myschema.orders", "mydb.myschema.orders"])
+def test_apply_sampling_qualified_table_matching_cte_name_is_sampled(qualified: str) -> None:
+    # A qualified name can never reference a CTE, so it is a real table and
+    # must be sampled even though its last part matches a CTE name.
+    sql = f"WITH orders AS (SELECT * FROM t1) SELECT * FROM {qualified}"
+    out = apply_sampling_to_sql(sql=sql, sampler_limit=10, sampler_type=SamplerType.ABSOLUTE_LIMIT)
+
+    tree = sqlglot.parse_one(out)
+    (orders,) = _tables_named(tree, "orders")
+    sample = orders.args.get("sample")
+    assert isinstance(sample, exp.TableSample)
+    assert sample.args["size"].this == "10"
+
+
+@pytest.mark.parametrize(
+    "sql",
+    [
+        "WITH cte AS (SELECT * FROM t1) SELECT * FROM cte c",
+        "WITH cte AS (SELECT * FROM t1) SELECT * FROM t2 JOIN cte ON t2.id = cte.id",
+        "WITH cte AS (SELECT * FROM t1) SELECT * FROM t2 JOIN cte c ON t2.id = c.id",
+        "WITH CTE AS (SELECT * FROM t1) SELECT * FROM cte",
+    ],
+)
+def test_apply_sampling_cte_reference_is_not_sampled_again(sql: str) -> None:
+    out = apply_sampling_to_sql(sql=sql, sampler_limit=10, sampler_type=SamplerType.ABSOLUTE_LIMIT)
+
+    tree = sqlglot.parse_one(out)
+    for cte_ref in _tables_named(tree, "cte"):
+        assert cte_ref.args.get("sample") is None
+    # The table inside the CTE definition is sampled exactly once.
+    t1 = _get_first_table(tree, "t1")
+    assert isinstance(t1.args.get("sample"), exp.TableSample)
+
+
+@pytest.mark.parametrize(
+    "sql,dialect",
+    [
+        ('WITH cte AS (SELECT * FROM t1) SELECT * FROM "cte"', "postgres"),
+        ('WITH cte AS (SELECT * FROM t1) SELECT * FROM "CTE"', "snowflake"),
+        ("WITH `Cte` AS (SELECT * FROM t1) SELECT * FROM cte", "bigquery"),
+    ],
+)
+def test_apply_sampling_mixed_quoting_cte_reference_is_not_sampled(sql: str, dialect: str) -> None:
+    out = apply_sampling_to_sql(
+        sql=sql,
+        sampler_limit=10,
+        sampler_type=SamplerType.ABSOLUTE_LIMIT,
+        read_dialect=dialect,
+        write_dialect=dialect,
+    )
+    # Only t1 inside the CTE definition is sampled.
+    assert out.upper().count("TABLESAMPLE") == 1
+
+
+def test_apply_sampling_cte_named_after_its_source_table() -> None:
+    # Inside a non-recursive CTE body its own name is not in scope, so the
+    # inner orders is the real table and must be sampled; the outer
+    # reference is the CTE and must not be sampled again.
+    sql = "WITH orders AS (SELECT * FROM orders WHERE status = 'x') SELECT * FROM orders"
+    out = apply_sampling_to_sql(sql=sql, sampler_limit=10, sampler_type=SamplerType.ABSOLUTE_LIMIT)
+
+    tree = sqlglot.parse_one(out)
+    sampled = [t for t in _tables_named(tree, "orders") if t.args.get("sample") is not None]
+    assert len(sampled) == 1
+    assert "FROM orders TABLESAMPLE" in " ".join(out.split())
+
+
+def test_apply_sampling_cte_scope_is_not_global() -> None:
+    # The outer orders is a real table: the CTE named orders only exists
+    # inside the subquery.
+    sql = "SELECT * FROM orders JOIN " "(WITH orders AS (SELECT * FROM t1) SELECT * FROM orders) s ON orders.id = s.id"
+    out = apply_sampling_to_sql(sql=sql, sampler_limit=10, sampler_type=SamplerType.ABSOLUTE_LIMIT)
+
+    tree = sqlglot.parse_one(out)
+    outer, inner_ref = _tables_named(tree, "orders")
+    assert isinstance(outer.args.get("sample"), exp.TableSample)
+    assert inner_ref.args.get("sample") is None
+
+
+def test_apply_sampling_later_cte_can_reference_earlier_cte() -> None:
+    sql = "WITH a AS (SELECT * FROM t1), b AS (SELECT * FROM a) SELECT * FROM b"
+    out = apply_sampling_to_sql(sql=sql, sampler_limit=10, sampler_type=SamplerType.ABSOLUTE_LIMIT)
+
+    tree = sqlglot.parse_one(out)
+    assert _get_first_table(tree, "a").args.get("sample") is None
+    assert _get_first_table(tree, "b").args.get("sample") is None
+    assert isinstance(_get_first_table(tree, "t1").args.get("sample"), exp.TableSample)
+
+
+def test_apply_sampling_recursive_cte_self_reference_is_not_sampled() -> None:
+    sql = "WITH RECURSIVE r AS (SELECT * FROM t1 UNION ALL SELECT * FROM r) SELECT * FROM r"
+    out = apply_sampling_to_sql(sql=sql, sampler_limit=10, sampler_type=SamplerType.ABSOLUTE_LIMIT)
+
+    tree = sqlglot.parse_one(out)
+    for ref in _tables_named(tree, "r"):
+        assert ref.args.get("sample") is None
+    assert isinstance(_get_first_table(tree, "t1").args.get("sample"), exp.TableSample)
+
+
+def test_apply_sampling_real_table_aliased_with_cte_name_is_sampled() -> None:
+    sql = "WITH cte AS (SELECT * FROM t1) SELECT * FROM t2 AS cte"
+    out = apply_sampling_to_sql(sql=sql, sampler_limit=10, sampler_type=SamplerType.ABSOLUTE_LIMIT)
+
+    tree = sqlglot.parse_one(out)
+    assert isinstance(_get_first_table(tree, "t2").args.get("sample"), exp.TableSample)
+
+
+def test_apply_sampling_recursive_cte_forward_reference_is_not_sampled() -> None:
+    sql = "WITH RECURSIVE a AS (SELECT * FROM b), b AS (SELECT * FROM t1) SELECT * FROM a"
+    out = apply_sampling_to_sql(sql=sql, sampler_limit=10, sampler_type=SamplerType.ABSOLUTE_LIMIT)
+
+    tree = sqlglot.parse_one(out)
+    assert _get_first_table(tree, "b").args.get("sample") is None
+    assert isinstance(_get_first_table(tree, "t1").args.get("sample"), exp.TableSample)
+
+
+def test_apply_sampling_deeply_nested_union() -> None:
+    sql = " UNION ALL ".join(f"SELECT * FROM t{i}" for i in range(800))
+    out = apply_sampling_to_sql(sql=sql, sampler_limit=10, sampler_type=SamplerType.ABSOLUTE_LIMIT)
+    assert out.count("TABLESAMPLE") == 800
+
+
+@pytest.mark.parametrize("dialect", ["tsql", "snowflake"])
+def test_apply_sampling_recursive_cte_without_keyword_is_not_sampled(dialect: str) -> None:
+    # T-SQL has no RECURSIVE keyword and Snowflake makes it optional, so a
+    # self-reference inside the body is the CTE, not a real table.
+    sql = "WITH r AS (SELECT id FROM t1 UNION ALL " "SELECT t1.id FROM t1 JOIN r ON t1.id = r.id) SELECT * FROM r"
+    out = apply_sampling_to_sql(
+        sql=sql,
+        sampler_limit=10,
+        sampler_type=SamplerType.ABSOLUTE_LIMIT,
+        read_dialect=dialect,
+        write_dialect=dialect,
+    )
+    assert "JOIN r TABLESAMPLE" not in " ".join(out.split())
+    assert "JOIN r SAMPLE" not in " ".join(out.split())
+
+
+def test_apply_sampling_tsql_forward_reference_is_real_table() -> None:
+    # Implicit recursion only puts a CTE's own name in scope in its body.
+    # A later CTE name inside an earlier body is the real table on T-SQL.
+    sql = "WITH a AS (SELECT * FROM orders), orders AS (SELECT * FROM t1) SELECT * FROM a"
+    out = apply_sampling_to_sql(
+        sql=sql,
+        sampler_limit=10,
+        sampler_type=SamplerType.ABSOLUTE_LIMIT,
+        read_dialect="tsql",
+        write_dialect="tsql",
+    )
+    assert "FROM orders TABLESAMPLE" in " ".join(out.split())
