@@ -150,7 +150,7 @@ class AggregateFunctionMetricImpl(AggregationMetricImpl):
 
         filters: list[SqlExpression] = []
         if is_missing or is_invalid:
-            filters.append(NOT(AND.optional([is_missing, is_invalid])))
+            filters.append(NOT(OR.optional([is_missing, is_invalid])))
         if self.check_filter:
             filters.append(SqlExpressionStr(self.check_filter))
 
