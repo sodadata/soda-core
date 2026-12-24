@@ -1,8 +1,8 @@
 import pytest
 from soda_core.common.dataset_identifier import DatasetIdentifier
 from soda_core.common.metadata_types import SqlDataType
-from soda_core.common.sql_ast import COUNT, CREATE_TABLE, CREATE_TABLE_COLUMN, STAR
-from soda_core.common.sql_dialect import FROM, RANDOM, SELECT
+from soda_core.common.sql_ast import COUNT, CREATE_TABLE, CREATE_TABLE_COLUMN, LENGTH, STAR
+from soda_core.common.sql_dialect import COLUMN, FROM, RANDOM, SELECT
 from soda_synapse.common.data_sources.synapse_data_source import SynapseSqlDialect
 
 
@@ -35,6 +35,11 @@ def test_primary_key_create_table_is_nonclustered_not_enforced_with_not_null_col
 def test_count_renders_as_count_big():
     # Inherits the COUNT_BIG override from SqlServerSqlDialect — guards against accidental regressions.
     assert SynapseSqlDialect().build_expression_sql(COUNT(STAR())) == "COUNT_BIG(*)"
+
+
+def test_length_counts_trailing_spaces():
+    # Inherits the trailing-spaces length rendering from SqlServerSqlDialect.
+    assert SynapseSqlDialect().build_expression_sql(LENGTH(COLUMN("c"))) == "LEN(REPLACE([c], ' ', '_'))"
 
 
 # ---------------------------------------------------------------------------
