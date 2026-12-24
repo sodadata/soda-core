@@ -112,6 +112,72 @@ def test_extract_numeric_precision_case_insensitive():
     assert dialect.extract_numeric_precision(row, columns=[]) == 76
 
 
+@pytest.mark.parametrize(
+    "data_type, precision, scale",
+    [
+        ("NUMERIC(10, 2)", 10, 2),
+        ("numeric(10,2)", 10, 2),
+        ("NUMERIC(10)", 10, 0),
+        ("BIGNUMERIC(20, 4)", 20, 4),
+        ("BIGNUMERIC(20)", 20, 0),
+    ],
+)
+def test_extract_numeric_parameters_from_parameterized_types(data_type, precision, scale):
+    """A parameterized type carries its own precision/scale, not the bare-type defaults."""
+    dialect = BigQuerySqlDialect()
+    row = ("col", data_type)
+    assert dialect.extract_numeric_precision(row, columns=[]) == precision
+    assert dialect.extract_numeric_scale(row, columns=[]) == scale
+
+
+@pytest.mark.parametrize(
+    "data_type, length",
+    [
+        ("STRING(10)", 10),
+        ("BYTES(10)", 10),
+        ("STRING", None),
+        ("INT64", None),
+    ],
+)
+def test_extract_character_maximum_length_from_parameterized_types(data_type, length):
+    dialect = BigQuerySqlDialect()
+    assert dialect.extract_character_maximum_length(("col", data_type), columns=[]) == length
+
+
+@pytest.mark.parametrize(
+    "data_type",
+    ["NUMERIC(abc)", "NUMERIC(10, 2", "ARRAY<NUMERIC(10, 2)>", "STRUCT<x NUMERIC(10, 2)>"],
+)
+def test_extract_numeric_parameters_ignores_malformed_and_nested_types(data_type):
+    dialect = BigQuerySqlDialect()
+    row = ("col", data_type)
+    assert dialect.extract_numeric_precision(row, columns=[]) is None
+    assert dialect.extract_numeric_scale(row, columns=[]) is None
+
+
+def test_create_table_still_renders_parameterized_types_bare():
+    """BigQuery-as-target rendering is unchanged: supports_data_type_* stays False."""
+    dialect = BigQuerySqlDialect()
+    create_table = CREATE_TABLE(
+        fully_qualified_table_name="proj.ds.orders",
+        columns=[
+            CREATE_TABLE_COLUMN(name="amount", type=SqlDataType("bignumeric", numeric_precision=20, numeric_scale=4)),
+            CREATE_TABLE_COLUMN(name="label", type=SqlDataType("string", character_maximum_length=10)),
+        ],
+    )
+    sql = dialect.build_create_table_sql(create_table)
+    assert "`amount` bignumeric" in sql
+    assert "`label` string" in sql
+
+
+def test_parameterized_bigquery_types_accept_type_parameters():
+    dialect = BigQuerySqlDialect()
+    assert dialect.data_type_has_parameter_character_maximum_length("string")
+    assert dialect.data_type_has_parameter_character_maximum_length("bytes")
+    assert dialect.data_type_has_parameter_numeric_precision("bignumeric")
+    assert dialect.data_type_has_parameter_numeric_scale("bignumeric")
+
+
 # Soda-type reverse map: DATETIME/BIGNUMERIC are reachable metadata type names;
 # raw map consumers (profiling classification, is_date_like_column, DWH reverse
 # map) silently skip columns whose type name is missing.
