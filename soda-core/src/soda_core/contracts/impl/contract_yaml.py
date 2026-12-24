@@ -392,14 +392,31 @@ class MissingAndValidityYaml:
         self.valid_format: Optional[RegexFormat] = RegexFormat.read(yaml_object=yaml_object, key="valid_format")
         self.valid_min: Optional[Number] = yaml_object.read_number_opt("valid_min")
         self.valid_max: Optional[Number] = yaml_object.read_number_opt("valid_max")
-        self.valid_length: Optional[int] = yaml_object.read_number_opt("valid_length")
-        self.valid_min_length: Optional[int] = yaml_object.read_number_opt("valid_min_length")
-        self.valid_max_length: Optional[int] = yaml_object.read_number_opt("valid_max_length")
+        self.valid_length: Optional[int] = self._read_length(yaml_object, "valid_length")
+        self.valid_min_length: Optional[int] = self._read_length(yaml_object, "valid_min_length")
+        self.valid_max_length: Optional[int] = self._read_length(yaml_object, "valid_max_length")
 
         self.valid_reference_data: Optional[ValidReferenceDataYaml] = None
         valid_reference_data_yaml: Optional[YamlObject] = yaml_object.read_object_opt("valid_reference_data")
         if valid_reference_data_yaml:
             self.valid_reference_data = ValidReferenceDataYaml(valid_reference_data_yaml)
+
+    @staticmethod
+    def _read_length(yaml_object: YamlObject, key: str) -> Optional[int]:
+        # Lengths must be non-negative ints: is_invalid_expr only emits a LENGTH
+        # clause for int values, so a YAML float (valid_length: 5.0) stored as-is
+        # would be silently dropped from the generated SQL and the check would
+        # pass every row. Coerce integral floats, reject the rest loudly.
+        value: Optional[Number] = yaml_object.read_number_opt(key)
+        if value is None:
+            return None
+        if isinstance(value, bool) or not 0 <= value < float("inf") or int(value) != value:
+            logger.error(
+                msg=f"'{key}' must be a non-negative integer, but was {value}",
+                extra={ExtraKeys.LOCATION: yaml_object.create_location_from_yaml_dict_key(key)},
+            )
+            return None
+        return int(value)
 
 
 class _DefaultSqlDialect(SqlDialect, sqlglot_dialect="default"):
