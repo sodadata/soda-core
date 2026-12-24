@@ -35,8 +35,8 @@ def test_contract_variable_resolving(env_vars: dict, logs: Logs):
     assert resolved["now"] == "-- soda-iso-8601-time-stamp --"
 
     assert (
-        "Environment variable 'state' will not be resolved because environment "
-        "variables are not supported inside contract."
+        "Environment variable 'state' was not resolved: resolving environment variables is off by default. "
+        "Variable defaults never resolve environment variables."
     ) in logs.get_errors_str()
 
 
