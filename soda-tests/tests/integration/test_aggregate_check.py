@@ -418,3 +418,35 @@ def test_aggregate_function_on_text_column_is_not_evaluated(data_source_test_hel
         "Aggregate function 'max' returned str 'USA', not a finite number"
         in contract_verification_result.get_errors_str()
     )
+
+
+def test_aggregate_excludes_missing_and_invalid_values(data_source_test_helper: DataSourceTestHelper):
+    """Aggregate functions only include rows that are neither missing nor invalid.
+
+    Regression test: the filter was NOT(missing AND invalid), which is true for
+    almost every row, so explicitly invalid values leaked into the aggregate.
+    """
+    test_table = data_source_test_helper.ensure_test_table(
+        TestTableSpecification.builder()
+        .table_purpose("aggregate_missing_invalid")
+        .column_decimal("balance", numeric_precision=10, numeric_scale=2)
+        .rows(rows=[(10.00,), (-1.00,), (99.00,)])
+        .build()
+    )
+
+    contract_verification_result: ContractVerificationResult = data_source_test_helper.assert_contract_pass(
+        test_table=test_table,
+        contract_yaml_str="""
+            columns:
+              - name: balance
+                missing_values: [-1]
+                invalid_values: [99]
+                checks:
+                  - aggregate:
+                      function: sum
+                      threshold:
+                        must_be: 10
+        """,
+    )
+    check_result: CheckResult = contract_verification_result.check_results[0]
+    assert get_diagnostic_value(check_result, "sum") == 10
