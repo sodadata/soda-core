@@ -285,3 +285,70 @@ def test_multi_column_duplicate_no_missing_subtraction():
         "check_rows_tested": 100,
         "dataset_rows_tested": 100,
     }
+
+
+def test_derived_duplicate_metrics_exclude_missing_values():
+    """Derived duplicate_count/percent metrics must match the check diagnostics.
+
+    Values [1, 1, NULL, NULL]: 4 rows, 2 missing, 1 distinct, so
+    duplicate_count is 1 and duplicate_percent is 50 (of non-missing rows).
+    """
+    contract_yaml = """
+    dataset: my_data_source/my_dataset
+    columns:
+      - name: order_id
+        data_type: integer
+        checks:
+          - duplicate:
+    """
+    contract_impl = build_contract_impl(contract_yaml)
+    check = contract_impl.all_check_impls[0]
+    mv = build_measurement_values(
+        [
+            (check.distinct_count_metric_impl, 1),
+            (check.check_rows_tested_metric_impl, 4),
+            (check.missing_count_metric_impl, 2),
+        ],
+        contract_impl=contract_impl,
+    )
+    mv.derive_value(check.duplicate_count_metric_impl)
+    mv.derive_value(check.duplicate_percent_metric_impl)
+    assert mv.get_value(check.duplicate_count_metric_impl) == 1
+    assert mv.get_value(check.duplicate_percent_metric_impl) == 50.0
+
+
+def test_derived_duplicate_metrics_all_missing_and_unmeasured():
+    contract_yaml = """
+    dataset: my_data_source/my_dataset
+    columns:
+      - name: order_id
+        data_type: integer
+        checks:
+          - duplicate:
+    """
+    contract_impl = build_contract_impl(contract_yaml)
+    check = contract_impl.all_check_impls[0]
+    mv = build_measurement_values(
+        [
+            (check.distinct_count_metric_impl, 0),
+            (check.check_rows_tested_metric_impl, 2),
+            (check.missing_count_metric_impl, 2),
+        ],
+        contract_impl=contract_impl,
+    )
+    mv.derive_value(check.duplicate_count_metric_impl)
+    mv.derive_value(check.duplicate_percent_metric_impl)
+    assert mv.get_value(check.duplicate_count_metric_impl) == 0
+    assert mv.get_value(check.duplicate_percent_metric_impl) == 0
+
+    mv_unmeasured = build_measurement_values(
+        [
+            (check.distinct_count_metric_impl, 1),
+            (check.check_rows_tested_metric_impl, 4),
+        ],
+        contract_impl=contract_impl,
+    )
+    mv_unmeasured.derive_value(check.duplicate_count_metric_impl)
+    mv_unmeasured.derive_value(check.duplicate_percent_metric_impl)
+    assert mv_unmeasured.get_value(check.duplicate_count_metric_impl) is None
+    assert mv_unmeasured.get_value(check.duplicate_percent_metric_impl) is None

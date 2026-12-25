@@ -20,7 +20,6 @@ from soda_core.contracts.impl.contract_verification_impl import (
     ColumnImpl,
     ContractImpl,
     DerivedMetricImpl,
-    DerivedPercentageMetricImpl,
     MeasurementValues,
     MetricImpl,
     MissingAndValidity,
@@ -99,16 +98,17 @@ class ColumnDuplicateCheckImpl(MissingAndValidityCheckImpl):
                 metric_type="duplicate_count",
                 distinct_count_metric_impl=self.distinct_count_metric_impl,
                 valid_count_metric_impl=self.check_rows_tested_metric_impl,
+                missing_count_metric_impl=self.missing_count_metric_impl,
                 check_filter=self.check_yaml.filter,
                 missing_and_validity=self.missing_and_validity,
             )
         )
 
         self.duplicate_percent_metric_impl = self._resolve_metric(
-            DerivedPercentageMetricImpl(
-                metric_type="duplicate_percent",
-                fraction_metric_impl=self.duplicate_count_metric_impl,
-                total_metric_impl=self.check_rows_tested_metric_impl,
+            DuplicatePercentMetricImpl(
+                duplicate_count_metric_impl=self.duplicate_count_metric_impl,
+                rows_tested_metric_impl=self.check_rows_tested_metric_impl,
+                missing_count_metric_impl=self.missing_count_metric_impl,
             )
         )
 
@@ -197,11 +197,13 @@ class DuplicateCountMetricImpl(DerivedMetricImpl):
         metric_type: str,
         distinct_count_metric_impl: MetricImpl,
         valid_count_metric_impl: MetricImpl,
+        missing_count_metric_impl: MetricImpl,
         check_filter: Optional[str],
         missing_and_validity: Optional[MissingAndValidity],
     ):
         self.distinct_count_metric_impl: MetricImpl = distinct_count_metric_impl
         self.valid_count_metric_impl: MetricImpl = valid_count_metric_impl
+        self.missing_count_metric_impl: MetricImpl = missing_count_metric_impl
         # Mind the ordering as the self._build_id() must come last
         super().__init__(
             contract_impl=distinct_count_metric_impl.contract_impl,
@@ -213,14 +215,47 @@ class DuplicateCountMetricImpl(DerivedMetricImpl):
         )
 
     def get_metric_dependencies(self) -> list[MetricImpl]:
-        return [self.distinct_count_metric_impl, self.valid_count_metric_impl]
+        return [self.distinct_count_metric_impl, self.valid_count_metric_impl, self.missing_count_metric_impl]
 
     def compute_derived_value(self, measurement_values: MeasurementValues) -> Optional[Number]:
         values = self.gather_dependency_values(measurement_values)
         if values is None:
             return None
-        distinct_count, valid_count = values
-        return valid_count - distinct_count
+        distinct_count, valid_count, missing_count = values
+        return valid_count - missing_count - distinct_count
+
+
+class DuplicatePercentMetricImpl(DerivedMetricImpl):
+    """Duplicate percent over non-missing rows, matching the check evaluation."""
+
+    def __init__(
+        self,
+        duplicate_count_metric_impl: MetricImpl,
+        rows_tested_metric_impl: MetricImpl,
+        missing_count_metric_impl: MetricImpl,
+    ):
+        self.duplicate_count_metric_impl: MetricImpl = duplicate_count_metric_impl
+        self.rows_tested_metric_impl: MetricImpl = rows_tested_metric_impl
+        self.missing_count_metric_impl: MetricImpl = missing_count_metric_impl
+        # Mind the ordering as the self._build_id() must come last
+        super().__init__(
+            contract_impl=duplicate_count_metric_impl.contract_impl,
+            column_impl=duplicate_count_metric_impl.column_impl,
+            metric_type="duplicate_percent",
+            check_filter=None,
+            scope=duplicate_count_metric_impl.scope,
+        )
+
+    def get_metric_dependencies(self) -> list[MetricImpl]:
+        return [self.duplicate_count_metric_impl, self.rows_tested_metric_impl, self.missing_count_metric_impl]
+
+    def compute_derived_value(self, measurement_values: MeasurementValues) -> Optional[Number]:
+        values = self.gather_dependency_values(measurement_values)
+        if values is None:
+            return None
+        duplicate_count, rows_tested, missing_count = values
+        non_missing_total = rows_tested - missing_count
+        return (duplicate_count * 100 / non_missing_total) if non_missing_total > 0 else 0
 
 
 class MultiColumnDuplicateCheckImpl(CheckImpl):
