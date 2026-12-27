@@ -1,9 +1,11 @@
 from __future__ import annotations
 
 import logging
+import math
 from abc import ABC, abstractmethod
 from dataclasses import dataclass
-from numbers import Number
+from decimal import Decimal
+from numbers import Number, Real
 from typing import Any, Optional
 
 from soda_core.check_collections.base import CheckCollectionYaml
@@ -548,12 +550,54 @@ class ColumnYaml(MissingAndValidityYaml):
                 )
 
 
+def _read_threshold_number_opt(yaml_object: YamlObject, key: str) -> Optional[Number]:
+    """Read a threshold comparison value, rejecting booleans and non-finite numbers.
+
+    YAML parses .nan/.inf (and 1e999, which overflows to inf) as floats, and
+    bool is a Number subclass, so read_number_opt alone accepts all of them
+    silently: must_not_be: .nan and must_be_less_than: .inf pass every value,
+    and must_be: true means must_be: 1. The contract schema types comparisons
+    as number, which in JSON excludes NaN, infinity and booleans, and a
+    non-finite bound has no JSON representation for the Cloud payload either.
+    Reject like a wrong-typed value: error log at the key, value dropped.
+    Integers stay valid at any magnitude; they are exact and JSON-carryable.
+    """
+    value: Optional[Number] = yaml_object.read_number_opt(key)
+    if value is None:
+        return None
+    # Accept only real numbers (int/float/Fraction) and finite Decimals.
+    # Anything else can only arrive via variable resolution (e.g. a complex
+    # value from the Python API), which passes read_number_opt's Number
+    # check but cannot be compared or carried in JSON. bool is an int
+    # subclass, so it is checked before the other real types; int and
+    # Fraction values are always finite, at any magnitude.
+    if isinstance(value, bool):
+        is_finite: bool = False
+    elif isinstance(value, float):
+        is_finite = math.isfinite(value)
+    elif isinstance(value, Decimal):
+        is_finite = value.is_finite()
+    elif isinstance(value, Real):
+        is_finite = True
+    else:
+        is_finite = False
+    if not is_finite:
+        logger.error(
+            msg=f"'{key}' must be a finite number, but was {value!r}",
+            extra={ExtraKeys.LOCATION: yaml_object.create_location_from_yaml_dict_key(key)},
+        )
+        return None
+    return value
+
+
 class RangeYaml:
     def __init__(self, range_yaml_object: YamlObject):
-        self.greater_than: Optional[Number] = range_yaml_object.read_number_opt("greater_than")
-        self.greater_than_or_equal: Optional[Number] = range_yaml_object.read_number_opt("greater_than_or_equal")
-        self.less_than: Optional[Number] = range_yaml_object.read_number_opt("less_than")
-        self.less_than_or_equal: Optional[Number] = range_yaml_object.read_number_opt("less_than_or_equal")
+        self.greater_than: Optional[Number] = _read_threshold_number_opt(range_yaml_object, "greater_than")
+        self.greater_than_or_equal: Optional[Number] = _read_threshold_number_opt(
+            range_yaml_object, "greater_than_or_equal"
+        )
+        self.less_than: Optional[Number] = _read_threshold_number_opt(range_yaml_object, "less_than")
+        self.less_than_or_equal: Optional[Number] = _read_threshold_number_opt(range_yaml_object, "less_than_or_equal")
 
     @classmethod
     def read_range_opt(cls, threshold_yaml_object: YamlObject, key: str) -> Optional[RangeYaml]:
@@ -792,16 +836,20 @@ class ThresholdYaml:
                         f"'level', 'additional', 'metric', 'unit'",
                         extra={ExtraKeys.LOCATION: threshold_yaml_object.create_location_from_yaml_dict_key(key)},
                     )
-        self.must_be_greater_than: Optional[Number] = threshold_yaml_object.read_number_opt("must_be_greater_than")
-        self.must_be_greater_than_or_equal: Optional[Number] = threshold_yaml_object.read_number_opt(
-            "must_be_greater_than_or_equal"
+        self.must_be_greater_than: Optional[Number] = _read_threshold_number_opt(
+            threshold_yaml_object, "must_be_greater_than"
         )
-        self.must_be_less_than: Optional[Number] = threshold_yaml_object.read_number_opt("must_be_less_than")
-        self.must_be_less_than_or_equal: Optional[Number] = threshold_yaml_object.read_number_opt(
-            "must_be_less_than_or_equal"
+        self.must_be_greater_than_or_equal: Optional[Number] = _read_threshold_number_opt(
+            threshold_yaml_object, "must_be_greater_than_or_equal"
         )
-        self.must_be: Optional[Number] = threshold_yaml_object.read_number_opt("must_be")
-        self.must_not_be: Optional[Number] = threshold_yaml_object.read_number_opt("must_not_be")
+        self.must_be_less_than: Optional[Number] = _read_threshold_number_opt(
+            threshold_yaml_object, "must_be_less_than"
+        )
+        self.must_be_less_than_or_equal: Optional[Number] = _read_threshold_number_opt(
+            threshold_yaml_object, "must_be_less_than_or_equal"
+        )
+        self.must_be: Optional[Number] = _read_threshold_number_opt(threshold_yaml_object, "must_be")
+        self.must_not_be: Optional[Number] = _read_threshold_number_opt(threshold_yaml_object, "must_not_be")
         self.must_be_between: Optional[RangeYaml] = RangeYaml.read_range_opt(threshold_yaml_object, "must_be_between")
         self.must_be_not_between: Optional[RangeYaml] = RangeYaml.read_range_opt(
             threshold_yaml_object, "must_be_not_between"
