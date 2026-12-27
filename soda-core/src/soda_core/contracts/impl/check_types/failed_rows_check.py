@@ -177,18 +177,36 @@ class FailedRowsCheckImpl(CheckImpl):
 
     def _evaluate_with_rows_tested(
         self, failed_rows_count: int, measurement_values: MeasurementValues
-    ) -> tuple[Number, dict[str, Optional[Number]]]:
+    ) -> tuple[Optional[Number], dict[str, Optional[Number]]]:
         # check_rows_tested may be None (rows_tested_query returned NULL) on the
         # count-metric path. We deliberately do NOT require it for that path
         # (see get_required_metric_impls). For the percent path the framework
-        # gates upstream, so check_rows_tested is guaranteed non-None here.
+        # gates upstream, so check_rows_tested is guaranteed non-None here
+        # (but may be zero or negative, handled below).
         check_rows_tested: Optional[int] = measurement_values.get_value(self.check_rows_tested_metric_impl)
-        failed_rows_percent: float = (
-            failed_rows_count * 100 / check_rows_tested
-            if isinstance(check_rows_tested, Number) and check_rows_tested > 0
-            else 0
-        )
-        threshold_value: Number = (
+        failed_rows_percent: Optional[float]
+        if isinstance(check_rows_tested, Number) and check_rows_tested > 0:
+            failed_rows_percent = failed_rows_count * 100 / check_rows_tested
+        elif isinstance(check_rows_tested, Number) and (
+            check_rows_tested < 0 or (isinstance(failed_rows_count, Number) and failed_rows_count > 0)
+        ):
+            # Rows tested is negative, or failed rows exist but rows tested
+            # is zero (the two queries disagree, or independent sampling
+            # produced this). The percent is undefined, not 0: defaulting to 0 would pass a
+            # percent threshold like must_be: 0. Leave it None so percent
+            # mode lands on NOT_EVALUATED, like the NULL denominator path.
+            # A NULL/non-numeric denominator keeps the historical 0 diagnostic
+            # in count mode (percent mode is gated upstream in that case).
+            failed_rows_percent = None
+            if self.failed_rows_check_yaml.metric == "percent":
+                logger.error(
+                    f"Cannot evaluate failed_rows percent: {failed_rows_count} failed rows but "
+                    f"rows tested is {check_rows_tested}. Check that the rows tested query "
+                    f"counts the same rows the failed rows query tests."
+                )
+        else:
+            failed_rows_percent = 0
+        threshold_value: Optional[Number] = (
             failed_rows_percent if self.failed_rows_check_yaml.metric == "percent" else failed_rows_count
         )
         diagnostic_metric_values: dict[str, Optional[Number]] = {
