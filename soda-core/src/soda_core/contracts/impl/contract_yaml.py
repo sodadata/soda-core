@@ -489,6 +489,7 @@ class ColumnYaml(MissingAndValidityYaml):
         self.column_expression: Optional[str] = column_yaml_object.read_string_opt("column_expression")
         if self.column_expression:
             self.column_expression = self.column_expression.strip()
+        self.optional: bool = bool(column_yaml_object.read_bool_opt("optional", default_value=False))
 
         self._validate_type_parameters(
             column_yaml_object,
