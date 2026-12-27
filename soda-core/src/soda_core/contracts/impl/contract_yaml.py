@@ -563,16 +563,24 @@ def _read_threshold_number_opt(yaml_object: YamlObject, key: str) -> Optional[Nu
     Integers stay valid at any magnitude; they are exact and JSON-carryable.
     """
     value: Optional[Number] = yaml_object.read_number_opt(key)
-    if value is None or (isinstance(value, int) and not isinstance(value, bool)):
-        return value
+    if value is None:
+        return None
     # Accept only real numbers (int/float/Fraction) and finite Decimals.
     # Anything else can only arrive via variable resolution (e.g. a complex
     # value from the Python API), which passes read_number_opt's Number
-    # check but cannot be compared or carried in JSON.
-    is_finite: bool = not isinstance(value, bool) and (
-        (isinstance(value, Real) and (not isinstance(value, float) or math.isfinite(value)))
-        or (isinstance(value, Decimal) and value.is_finite())
-    )
+    # check but cannot be compared or carried in JSON. bool is an int
+    # subclass, so it is checked before the other real types; int and
+    # Fraction values are always finite, at any magnitude.
+    if isinstance(value, bool):
+        is_finite: bool = False
+    elif isinstance(value, float):
+        is_finite = math.isfinite(value)
+    elif isinstance(value, Decimal):
+        is_finite = value.is_finite()
+    elif isinstance(value, Real):
+        is_finite = True
+    else:
+        is_finite = False
     if not is_finite:
         logger.error(
             msg=f"'{key}' must be a finite number, but was {value!r}",
