@@ -245,6 +245,106 @@ def test_failed_rows_rows_tested_query_returns_zero(data_source_test_helper: Dat
 
     v4 = check_json["diagnostics"]["v4"]
     assert v4["checkRowsTested"] == 0
+    # Count mode still evaluates on the count; the percent diagnostic is
+    # undefined (omitted), not 0, and no error is logged for it.
+    assert v4["failedRowsCount"] == 2
+    assert "failedRowsPercent" not in v4
+    error_messages = [
+        log["message"] for log in soda_core_insert_scan_results_command["logs"] if log["level"] == "error"
+    ]
+    assert not any("Cannot evaluate failed_rows percent" in m for m in error_messages)
+
+
+@pytest.mark.parametrize("rows_tested", [0, -5])
+def test_failed_rows_percent_with_non_positive_rows_tested_is_not_evaluated(
+    data_source_test_helper: DataSourceTestHelper, rows_tested: int
+):
+    """Percent must not default to 0 (and pass) when failed rows exist but
+    rows_tested_query returns a non-positive count: the percent is undefined,
+    so the check is not evaluated and an error is logged, like the NULL
+    denominator path."""
+    from soda_core.contracts.contract_verification import CheckOutcome
+
+    test_table = data_source_test_helper.ensure_test_table(test_table_specification)
+
+    end_quoted = data_source_test_helper.quote_column("end")
+    start_quoted = data_source_test_helper.quote_column("start")
+
+    data_source_test_helper.enable_soda_cloud_mock(
+        [
+            MockResponse(status_code=200, json_object={"fileId": "a81bc81b-dead-4e5d-abff-90865d1e13b1"}),
+        ]
+    )
+
+    contract_result = data_source_test_helper.assert_contract_fail(
+        test_table=test_table,
+        contract_yaml_str=f"""
+            checks:
+              - failed_rows:
+                  query: |
+                    SELECT *
+                    FROM {test_table.qualified_name}
+                    WHERE ({end_quoted} - {start_quoted}) > 5
+                  rows_tested_query: |
+                    {data_source_test_helper.select_literal_query(rows_tested)}
+                  threshold:
+                    metric: percent
+                    must_be: 0
+        """,
+    )
+
+    check_result = contract_result.check_results[0]
+    assert check_result.outcome == CheckOutcome.NOT_EVALUATED
+    assert check_result.threshold_value is None
+    assert check_result.diagnostic_metric_values["failed_rows_count"] == 2
+    assert check_result.diagnostic_metric_values["failed_rows_percent"] is None
+    assert check_result.diagnostic_metric_values["check_rows_tested"] == rows_tested
+
+    soda_core_insert_scan_results_command = data_source_test_helper.soda_cloud.requests[1].json
+    check_json: dict = soda_core_insert_scan_results_command["checks"][0]
+    v4 = check_json["diagnostics"]["v4"]
+    assert v4["failedRowsCount"] == 2
+    assert "failedRowsPercent" not in v4
+    assert v4["checkRowsTested"] == rows_tested
+
+    error_messages = [
+        log["message"] for log in soda_core_insert_scan_results_command["logs"] if log["level"] == "error"
+    ]
+    assert any("Cannot evaluate failed_rows percent" in m for m in error_messages)
+
+
+def test_failed_rows_percent_with_negative_rows_tested_and_no_failed_rows_is_not_evaluated(
+    data_source_test_helper: DataSourceTestHelper,
+):
+    """A negative rows tested count is a broken query even when no rows
+    failed: percent is undefined, not 0%, so it must not pass silently."""
+    from soda_core.contracts.contract_verification import CheckOutcome
+
+    test_table = data_source_test_helper.ensure_test_table(test_table_specification)
+
+    contract_result = data_source_test_helper.assert_contract_fail(
+        test_table=test_table,
+        contract_yaml_str=f"""
+            checks:
+              - failed_rows:
+                  query: |
+                    SELECT *
+                    FROM {test_table.qualified_name}
+                    WHERE 1 = 0
+                  rows_tested_query: |
+                    {data_source_test_helper.select_literal_query(-5)}
+                  threshold:
+                    metric: percent
+                    must_be: 0
+        """,
+    )
+
+    check_result = contract_result.check_results[0]
+    assert check_result.outcome == CheckOutcome.NOT_EVALUATED
+    assert check_result.threshold_value is None
+    assert check_result.diagnostic_metric_values["failed_rows_count"] == 0
+    assert check_result.diagnostic_metric_values["failed_rows_percent"] is None
+    assert check_result.diagnostic_metric_values["check_rows_tested"] == -5
 
 
 def test_failed_rows_rows_tested_query_returns_null(data_source_test_helper: DataSourceTestHelper):
