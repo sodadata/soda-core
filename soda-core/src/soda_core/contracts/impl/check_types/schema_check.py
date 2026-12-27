@@ -102,6 +102,11 @@ class SchemaCheckImpl(CheckImpl):
             for column_impl in contract_impl.column_impls
         }
         logger.info(f"Built {len(self.expected_columns)} expected columns from {contract_impl.display_name}.")
+        self.optional_columns: set[str] = {
+            column_impl.column_yaml.name
+            for column_impl in contract_impl.column_impls
+            if column_impl.column_yaml.optional
+        }
         self.allow_extra_columns: bool = bool(check_yaml.allow_extra_columns)
         self.allow_other_column_order: bool = bool(check_yaml.allow_other_column_order)
 
@@ -160,7 +165,7 @@ class SchemaCheckImpl(CheckImpl):
 
             logger.info("Starting to check for missing columns.")
             for expected_column in self.expected_columns:
-                if expected_column not in actual_column_names:
+                if expected_column not in actual_column_names and expected_column not in self.optional_columns:
                     expected_column_names_not_actual.append(expected_column)
             logger.info(f"Found {len(expected_column_names_not_actual)} missing columns.")
 

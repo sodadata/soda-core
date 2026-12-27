@@ -434,3 +434,99 @@ def test_schema_evaluate_out_of_order_with_extra_column_present():
     assert result.are_columns_out_of_order is True
     assert result.expected_column_names_not_actual == []
     assert result.actual_column_names_not_expected == []
+
+
+def test_schema_optional_column_missing_passes():
+    """A column declared optional: true must not fail the schema check when absent."""
+    contract_yaml = """
+    dataset: my_data_source/my_dataset
+    columns:
+      - name: id
+      - name: nickname
+        optional: true
+    checks:
+      - schema:
+    """
+    contract_impl = build_contract_impl(contract_yaml)
+    check = contract_impl.all_check_impls[0]
+
+    actual_columns = [
+        ColumnMetadata(column_name="id", sql_data_type=SqlDataType(name="integer")),
+    ]
+    mv = _build_schema_measurement_values(check, actual_columns)
+    result = check.evaluate(mv)
+    assert result.outcome == CheckOutcome.PASSED
+    assert result.expected_column_names_not_actual == []
+    assert result.diagnostic_metric_values == {"schema_events_count": 0}
+
+
+def test_schema_optional_column_present_is_not_extra():
+    """An optional column that is present is expected, not an extra column."""
+    contract_yaml = """
+    dataset: my_data_source/my_dataset
+    columns:
+      - name: id
+      - name: nickname
+        optional: true
+    checks:
+      - schema:
+    """
+    contract_impl = build_contract_impl(contract_yaml)
+    check = contract_impl.all_check_impls[0]
+
+    actual_columns = [
+        ColumnMetadata(column_name="id", sql_data_type=SqlDataType(name="integer")),
+        ColumnMetadata(column_name="nickname", sql_data_type=SqlDataType(name="text")),
+    ]
+    mv = _build_schema_measurement_values(check, actual_columns)
+    result = check.evaluate(mv)
+    assert result.outcome == CheckOutcome.PASSED
+    assert result.actual_column_names_not_expected == []
+
+
+def test_schema_required_column_missing_still_fails_with_optional_present():
+    """Optional only excuses the optional column; required columns still fail."""
+    contract_yaml = """
+    dataset: my_data_source/my_dataset
+    columns:
+      - name: id
+      - name: nickname
+        optional: true
+    checks:
+      - schema:
+    """
+    contract_impl = build_contract_impl(contract_yaml)
+    check = contract_impl.all_check_impls[0]
+
+    actual_columns = [
+        ColumnMetadata(column_name="nickname", sql_data_type=SqlDataType(name="text")),
+    ]
+    mv = _build_schema_measurement_values(check, actual_columns)
+    result = check.evaluate(mv)
+    assert result.outcome == CheckOutcome.FAILED
+    assert result.expected_column_names_not_actual == ["id"]
+
+
+def test_schema_optional_column_missing_in_middle_keeps_order():
+    """A missing optional column between required ones does not break order."""
+    contract_yaml = """
+    dataset: my_data_source/my_dataset
+    columns:
+      - name: id
+      - name: nickname
+        optional: true
+      - name: name
+    checks:
+      - schema:
+    """
+    contract_impl = build_contract_impl(contract_yaml)
+    check = contract_impl.all_check_impls[0]
+
+    actual_columns = [
+        ColumnMetadata(column_name="id", sql_data_type=SqlDataType(name="integer")),
+        ColumnMetadata(column_name="name", sql_data_type=SqlDataType(name="text")),
+    ]
+    mv = _build_schema_measurement_values(check, actual_columns)
+    result = check.evaluate(mv)
+    assert result.outcome == CheckOutcome.PASSED
+    assert result.are_columns_out_of_order is False
