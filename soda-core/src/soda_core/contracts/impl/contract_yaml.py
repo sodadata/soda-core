@@ -1,6 +1,7 @@
 from __future__ import annotations
 
 import logging
+import re
 from abc import ABC, abstractmethod
 from dataclasses import dataclass
 from numbers import Number
@@ -195,45 +196,44 @@ class ContractYaml(CheckCollectionYaml):
         # Create a copy of the input dict to avoid modifying the original
         variable_values = variable_values.copy()
 
-        # Keep track of variables being processed to detect circular references
-        processing_stack = set()
+        resolved_values: dict[str, str] = {}
+        # Variables on the current resolution path, for circular detection.
+        processing_stack: set[str] = set()
 
-        def resolve_value(name: str, value: str) -> str:
-            """
-            Recursively resolve all variables in a given value.
+        def resolve_variable(name: str) -> str:
+            if name in resolved_values:
+                return resolved_values[name]
 
-            Args:
-                name (str): The variable name being resolved (for circular detection)
-                value (str): The value to resolve
-
-            Returns:
-                str: The resolved value
-            """
-            # Check for circular reference
-            if name in processing_stack:
-                # Circular reference detected - return the original expression
-                # to prevent infinite recursion
+            value = variable_values[name]
+            if not isinstance(value, str):
+                resolved_values[name] = value
                 return value
 
-            # Add current variable to the processing stack
             processing_stack.add(name)
+            # Resolve referenced variables first, so a chain like
+            # A -> B -> C fully resolves regardless of declaration order.
+            # References back to a variable on the stack are circular and
+            # are left as the literal expression below.
+            for namespace, referenced in re.findall(VariableResolver.VARIABLE_PATTERN, value):
+                if namespace == "var" and referenced in variable_values and referenced not in processing_stack:
+                    resolve_variable(referenced)
 
-            # Replace all variable references in the value
+            effective_values = {**variable_values, **resolved_values}
+            for circular in processing_stack:
+                effective_values[circular] = f"${{var.{circular}}}"
             resolved = VariableResolver.resolve(
                 source_text=value,
-                variable_values=variable_values,
+                variable_values=effective_values,
                 soda_variable_values=soda_variable_values,
                 use_env_vars=False,
             )
-
-            # Remove current variable from the processing stack
             processing_stack.remove(name)
-
+            resolved_values[name] = resolved
             return resolved
 
         # Resolve each variable in the dictionary
         for name in variable_values:
-            variable_values[name] = resolve_value(name, variable_values[name])
+            variable_values[name] = resolve_variable(name)
 
         for name, value in variable_values.items():
             logger.debug(f"var.{name} = {value}")
