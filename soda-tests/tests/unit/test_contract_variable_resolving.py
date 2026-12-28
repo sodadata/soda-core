@@ -28,8 +28,8 @@ def test_contract_variable_resolving(env_vars: dict, logs: Logs):
     assert resolved["message"] == "Hello, John! Welcome to Acme Inc.."
     assert resolved["company"] == "Acme Inc."
     assert resolved["circular1"] == "This has a This has a ${var.circular1} reference. reference."
-    assert resolved["circular2"] == "This has a This has a This has a ${var.circular1} reference. reference. reference."
-    assert resolved["self_ref"] == "I reference I reference ${var.self_ref} myself! myself!"
+    assert resolved["circular2"] == "This has a ${var.circular1} reference."
+    assert resolved["self_ref"] == "I reference ${var.self_ref} myself!"
     assert resolved["unknown"] == "This is an ${var.UNKNOWN} var"
     assert resolved["env_resolving"] == "The state of the environment is ${env.state}"
     assert resolved["now"] == "-- soda-iso-8601-time-stamp --"
@@ -60,3 +60,41 @@ def test_reserved_soda_template_slots_pass_through_unresolved(logs: Logs):
     # loophole.
     VariableResolver.resolve("${soda.UNKNOWN_THING}", soda_variable_values={"NOW": "ts"})
     assert "not available in the 'soda' namespace" in logs.get_errors_str()
+
+
+def test_chained_variable_defaults_resolve_in_declaration_order(logs: Logs):
+    # A -> B -> C declared in that order: each default references a variable
+    # declared after it. Resolution must follow the chain, not stop after
+    # one substitution and leave ${var.C} literal in A.
+    resolved = ContractYaml._resolve_variables(
+        variable_values={
+            "A": "${var.B}",
+            "B": "x-${var.C}",
+            "C": "active",
+            "D": "status = '${var.A}'",
+        },
+        soda_variable_values={},
+    )
+
+    assert resolved["A"] == "x-active"
+    assert resolved["B"] == "x-active"
+    assert resolved["D"] == "status = 'x-active'"
+    assert logs.get_errors_str() == ""
+
+
+def test_chained_variable_defaults_diamond_and_soda_namespace(logs: Logs):
+    resolved = ContractYaml._resolve_variables(
+        variable_values={
+            "A": "${var.B}-${var.C}",
+            "B": "b${var.D}",
+            "C": "c${var.D}",
+            "D": "d",
+            "when": "${var.stamp}",
+            "stamp": "-- ${soda.NOW} --",
+        },
+        soda_variable_values={"NOW": "ts"},
+    )
+
+    assert resolved["A"] == "bd-cd"
+    assert resolved["when"] == "-- ts --"
+    assert logs.get_errors_str() == ""
