@@ -27,6 +27,25 @@ def test_create_soda_cloud_unexpected_exception(mock_mkdir, mock_exists):
     assert exit_code == ExitCode.LOG_ERRORS
 
 
+def test_create_soda_cloud_api_keys_resolve_from_env_vars(tmp_path, monkeypatch):
+    from soda_core.common.soda_cloud import SodaCloud
+    from soda_core.common.yaml import SodaCloudYamlSource
+
+    monkeypatch.delenv("SODA_CLOUD_TOKEN", raising=False)
+    monkeypatch.setenv("SODA_CLOUD_API_KEY_ID", "key-id")
+    monkeypatch.setenv("SODA_CLOUD_API_KEY_SECRET", "key-secret")
+    soda_cloud_file = tmp_path / "sc.yaml"
+
+    exit_code = handle_create_soda_cloud(str(soda_cloud_file))
+
+    assert exit_code == ExitCode.OK
+    soda_cloud = SodaCloud.from_yaml_source(
+        SodaCloudYamlSource.from_file_path(soda_cloud_file), provided_variable_values=None
+    )
+    assert soda_cloud.api_key_id == "key-id"
+    assert soda_cloud.api_key_secret == "key-secret"
+
+
 @patch("soda_core.common.soda_cloud.SodaCloud")
 def test_test_soda_cloud_success(mock_soda_cloud_cls):
     mock_soda_cloud = MagicMock()

@@ -25,8 +25,8 @@ def handle_create_soda_cloud(soda_cloud_file_path: str) -> ExitCode:
                     """
                 soda_cloud:
                   host: cloud.soda.io
-                  api_key_id: ${SODA_CLOUD_API_KEY_ID}
-                  api_key_secret: ${SODA_CLOUD_API_KEY_SECRET}
+                  api_key_id: ${env.SODA_CLOUD_API_KEY_ID}
+                  api_key_secret: ${env.SODA_CLOUD_API_KEY_SECRET}
                 """
                 ).strip()
             )
