@@ -43,6 +43,21 @@ def test_create_data_source_unexpected_exception(mock_mkdir, mock_exists):
     assert exit_code == ExitCode.LOG_ERRORS
 
 
+def test_create_data_source_credentials_resolve_from_env_vars(tmp_path, monkeypatch):
+    from soda_core.common.yaml import DataSourceYamlSource
+
+    monkeypatch.setenv("POSTGRES_USERNAME", "alice")
+    monkeypatch.setenv("POSTGRES_PASSWORD", "s3cret: #'x")
+    data_source_file = tmp_path / "ds.yaml"
+
+    exit_code = handle_create_data_source(str(data_source_file), "postgres")
+
+    assert exit_code == ExitCode.OK
+    connection = DataSourceYamlSource.from_file_path(data_source_file).parse_and_resolve().to_dict()["connection"]
+    assert connection["user"] == "alice"
+    assert connection["password"] == "s3cret: #'x"
+
+
 @patch("soda_core.common.data_source_impl.DataSourceImpl")
 def test_test_data_source_success(mock_data_source_impl_cls):
     mock_instance = MagicMock()

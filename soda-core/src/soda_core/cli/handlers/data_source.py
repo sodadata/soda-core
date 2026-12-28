@@ -42,8 +42,8 @@ def handle_create_data_source(data_source_file_path: str, data_source_type: str)
                 name: postgres_ds
                 connection:
                     host: localhost
-                    user: ${POSTGRES_USERNAME}
-                    password: ${POSTGRES_PASSWORD}
+                    user: ${env.POSTGRES_USERNAME}
+                    password: ${env.POSTGRES_PASSWORD}
                     database: your_postgres_db
                 """
                 ).strip()
