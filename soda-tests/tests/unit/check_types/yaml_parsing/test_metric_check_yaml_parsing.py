@@ -50,3 +50,32 @@ class TestMetricCheckYamlParsing:
         assert "COUNT(*)" in check.query
         assert "FROM my_dataset" in check.query
         assert check.expression is None
+
+    def test_metric_with_both_expression_and_query_is_an_error(self, caplog):
+        """expression and query together is a mutually exclusive error, not a silent drop of query."""
+        yaml_str = """
+            dataset: schema/table
+            columns: []
+            checks:
+              - metric:
+                  expression: "COUNT(*)"
+                  query: "SELECT 999"
+        """
+        with caplog.at_level("ERROR"):
+            parse_check_from_contract(yaml_str)
+        assert "mutually exclusive" in caplog.text
+        assert "expression" in caplog.text
+        assert "query" in caplog.text
+
+    def test_metric_with_neither_expression_nor_query_is_an_error(self, caplog):
+        yaml_str = """
+            dataset: schema/table
+            columns: []
+            checks:
+              - metric:
+                  name: missing a form
+        """
+        with caplog.at_level("ERROR"):
+            parse_check_from_contract(yaml_str)
+        assert "is required" in caplog.text
+        assert "mutually exclusive" not in caplog.text

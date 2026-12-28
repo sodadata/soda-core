@@ -30,7 +30,13 @@ class MetricCheckYaml(MissingAncValidityCheckYaml):
         self.query: Optional[str] = check_yaml_object.read_string_opt("query")
         if self.query:
             self.query = dedent(self.query).strip()
-        if not self.expression and not self.query:
+        if self.expression and self.query:
+            logger.error(
+                msg="In a 'metric' check, 'expression' and 'query' are mutually exclusive, "
+                "but found: expression, query",
+                extra={ExtraKeys.LOCATION: check_yaml_object.location},
+            )
+        elif not self.expression and not self.query:
             logger.error(
                 msg="In a 'metric' check, either 'expression' or 'query' is required",
                 extra={ExtraKeys.LOCATION: check_yaml_object.location},
