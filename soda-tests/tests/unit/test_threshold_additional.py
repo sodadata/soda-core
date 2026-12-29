@@ -595,6 +595,87 @@ def test_two_comparisons_without_additional_build_no_threshold_and_warn(caplog):
     assert_no_errors(caplog)
 
 
+def test_range_plus_extra_comparison_builds_no_threshold_and_warns(caplog):
+    """A range next to another comparison used to build a threshold from the range
+    alone, silently dropping the other comparison: must_be_between 0..100 plus
+    must_be_less_than: 50 passed a value of 75. Like the flat two-comparison shape,
+    it now builds no threshold and warns instead of evaluating half the config."""
+    shapes = [
+        (
+            """
+            must_be_between:
+              greater_than: 0
+              less_than: 100
+            must_be_less_than: 50
+            """,
+            "must_be_less_than, must_be_between",
+        ),
+        (
+            """
+            must_be_between:
+              greater_than: 0
+              less_than: 100
+            must_be_not_between:
+              greater_than: 60
+              less_than: 40
+            """,
+            "must_be_between, must_be_not_between",
+        ),
+        (
+            """
+            must_be_not_between:
+              greater_than: 60
+              less_than: 40
+            must_be_greater_than: 10
+            """,
+            "must_be_greater_than, must_be_not_between",
+        ),
+    ]
+    for shape, described in shapes:
+        caplog.clear()
+        with caplog.at_level(logging.WARNING):
+            impl = ThresholdImpl.create(parse_threshold_yaml(shape))
+        assert impl is None
+        assert "does not specify exactly one comparison" in caplog.text
+        assert described in caplog.text
+        assert_no_errors(caplog)
+
+
+def test_invalid_range_plus_extra_comparison_keeps_range_error(caplog):
+    """An invalid range next to an extra comparison errors today; the arity warning
+    must not downgrade that to NOT_EVALUATED."""
+    with caplog.at_level(logging.WARNING):
+        impl = ThresholdImpl.create(
+            parse_threshold_yaml(
+                """
+                must_be_between:
+                  greater_than: 100
+                  less_than: 0
+                must_be_less_than: 50
+                """
+            )
+        )
+    assert impl is None
+    assert "Invalid between threshold range" in caplog.text
+    assert any(record.levelno >= logging.ERROR for record in caplog.records)
+
+    caplog.clear()
+    with caplog.at_level(logging.WARNING):
+        impl = ThresholdImpl.create(
+            parse_threshold_yaml(
+                """
+                must_be_not_between:
+                  greater_than: 0
+                  less_than: 100
+                must_be_greater_than: 10
+                """
+            )
+        )
+    assert impl is None
+    assert "Invalid not between threshold range" in caplog.text
+    assert any(record.levelno >= logging.ERROR for record in caplog.records)
+
+
 def test_unknown_outer_threshold_key_warns(caplog):
     """A typo like 'aditional' used to be dropped silently, turning an intended two-level
     threshold into a fail-only one. Warned, not rejected: thresholds never had unknown-key
