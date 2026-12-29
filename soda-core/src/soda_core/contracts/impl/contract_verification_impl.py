@@ -1066,7 +1066,7 @@ class ThresholdImpl:
                 must_not_be=threshold_yaml.must_not_be,
             )
 
-        elif threshold_yaml.must_be_between:
+        elif threshold_yaml.must_be_between and threshold_yaml.has_exactly_one_comparison_or_range():
             range_error: Optional[str] = threshold_yaml.must_be_between.get_between_range_error()
             if range_error:
                 logger.error(f"Invalid between threshold range: {range_error}")
@@ -1080,7 +1080,7 @@ class ThresholdImpl:
                 must_be_less_than_or_equal=threshold_yaml.must_be_between.less_than_or_equal,
             )
 
-        elif threshold_yaml.must_be_not_between:
+        elif threshold_yaml.must_be_not_between and threshold_yaml.has_exactly_one_comparison_or_range():
             range_error: Optional[str] = threshold_yaml.must_be_not_between.get_not_between_range_error()
             if range_error:
                 logger.error(f"Invalid not between threshold range: {range_error}")
@@ -1094,10 +1094,24 @@ class ThresholdImpl:
                 must_be_less_than_or_equal=threshold_yaml.must_be_not_between.less_than_or_equal,
             )
 
-        # No threshold is built: the check stays NOT_EVALUATED on every scan. A warning,
-        # not an error: published contracts with this shape verify green today, and an
-        # error here would flip them to ERRORED on engine upgrade while the Cloud schema
-        # still accepts them at publish time. Tightening the two in lockstep is tracked.
+        # An invalid range is an error even when other comparisons make the threshold
+        # unbuildable. Only the range that would have been built is checked: a valid
+        # must_be_between next to an invalid must_be_not_between stays a warning.
+        if threshold_yaml.must_be_between:
+            range_error = threshold_yaml.must_be_between.get_between_range_error()
+            if range_error:
+                logger.error(f"Invalid between threshold range: {range_error}")
+                return None
+        elif threshold_yaml.must_be_not_between:
+            range_error = threshold_yaml.must_be_not_between.get_not_between_range_error()
+            if range_error:
+                logger.error(f"Invalid not between threshold range: {range_error}")
+                return None
+
+        # No threshold is built: the check is NOT_EVALUATED on every scan. A warning,
+        # not an error: an error would flip published contracts with this shape to
+        # ERRORED on engine upgrade while the Cloud schema still accepts them at
+        # publish time. Tightening the two in lockstep is tracked.
         logger.warning(
             f"Threshold does not specify exactly one comparison"
             f"{threshold_yaml._describe_comparisons()}. The check is not evaluated"
