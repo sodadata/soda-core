@@ -65,11 +65,10 @@ def test_unknown_variable_namespace_logs_an_error(logs: Logs):
     # string the literal stayed, also with no log.
     assert VariableResolver.resolve(source_text="${vars.min_amount}", variable_values={"min_amount": "5"}) is None
     assert "unknown namespace 'vars'" in logs.get_errors_str()
-    assert (
-        VariableResolver.resolve(source_text="amount > ${vars.min_amount}", variable_values={"min_amount": "5"})
-        == "amount > ${vars.min_amount}"
+    assert "amount > ${vars.min_amount}" == VariableResolver.resolve(
+        source_text="amount > ${vars.min_amount}", variable_values={"min_amount": "5"}
     )
-    assert len(logs.get_errors()) == 2
+    assert 2 == len(logs.get_errors())
 
 
 def test_set_env_var_logs_no_error(env_vars: dict, logs: Logs):
@@ -77,4 +76,4 @@ def test_set_env_var_logs_no_error(env_vars: dict, logs: Logs):
     assert "region = 'eu'" == resolve(template="region = '${env.REGION}'")
     env_vars["REGION"] = ""
     assert "region = ''" == resolve(template="region = '${env.REGION}'")
-    assert logs.get_errors_str() == ""
+    assert "" == logs.get_errors_str()
