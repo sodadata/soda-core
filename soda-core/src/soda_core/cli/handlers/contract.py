@@ -8,6 +8,7 @@ from soda_core.common.exceptions import (
     ContractFetchFailedException,
     InvalidArgumentException,
     ScanExecutionFailedException,
+    SodaCloudException,
     YamlParserException,
 )
 from soda_core.common.logging_constants import Emoticons, soda_logger
@@ -167,21 +168,25 @@ def handle_fetch_contract(
 
         validate_fetch_arguments(contract_file_paths, dataset_identifiers, soda_cloud_client)
 
-        # fetch contract YAML strings
-        contract_yaml_sources = []
-        if soda_cloud_client:
-            for dataset_identifier in dataset_identifiers:
+        # Fetch each contract paired with its file path, so a failed fetch
+        # cannot shift a later contract into an earlier contract's file.
+        fetched_contracts = []
+        has_errors = False
+        for contract_file_path, dataset_identifier in zip(contract_file_paths, dataset_identifiers):
+            try:
                 contract = soda_cloud_client.fetch_contract_for_dataset(dataset_identifier)
-                if not contract:
-                    soda_logger.error(f"Could not fetch contract for dataset '{dataset_identifier}': skipping fetch")
-                    continue
-                contract_yaml_sources.append(ContractYamlSource.from_str(contract))
-        if not contract_yaml_sources or len(contract_yaml_sources) == 0:
-            soda_logger.debug("No contracts given. Exiting.")
-            return ExitCode.OK
+            except SodaCloudException as exc:
+                soda_logger.error(f"Could not fetch contract for dataset '{dataset_identifier}': {exc}")
+                has_errors = True
+                continue
+            if not contract:
+                soda_logger.error(f"Could not fetch contract for dataset '{dataset_identifier}': skipping fetch")
+                has_errors = True
+                continue
+            fetched_contracts.append((contract_file_path, ContractYamlSource.from_str(contract)))
 
         # write to local contract YAML files
-        for contract_file_path, contract_yaml in zip(contract_file_paths, contract_yaml_sources):
+        for contract_file_path, contract_yaml in fetched_contracts:
             dir_name = dirname(contract_file_path)
             try:
                 Path(dir_name).mkdir(parents=True, exist_ok=True)
@@ -192,10 +197,11 @@ def handle_fetch_contract(
                 with open(contract_file_path, "w", encoding="utf-8") as contract_file:
                     contract_file.write(contract_yaml.yaml_str)
                 soda_logger.info(f"{Emoticons.WHITE_CHECK_MARK}  {action} contract source file '{contract_file_path}'")
-                return ExitCode.OK
             except Exception as exc:
-                soda_logger.error(f"An unexpected exception occurred: {exc}")
-                return ExitCode.LOG_ERRORS
+                soda_logger.error(f"Could not write contract source file '{contract_file_path}': {exc}")
+                has_errors = True
+
+        return ExitCode.LOG_ERRORS if has_errors else ExitCode.OK
 
     except (InvalidArgumentException, Exception) as exc:
         soda_logger.exception(f"Unexpected error during contract fetching: {exc}")

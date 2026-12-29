@@ -1,11 +1,17 @@
+import pathlib
 from unittest.mock import MagicMock, PropertyMock, patch
 
 import pytest
 from soda_core.cli.exit_codes import ExitCode
-from soda_core.cli.handlers.contract import handle_publish_contract, handle_test_contract, handle_verify_contract
+from soda_core.cli.handlers.contract import (
+    handle_fetch_contract,
+    handle_publish_contract,
+    handle_test_contract,
+    handle_verify_contract,
+)
 from soda_core.cli.handlers.dependencies import resolve_soda_cloud_for_failure_report
 from soda_core.cli.handlers.scan import run_scan
-from soda_core.common.exceptions import ResultsRejectedBySodaCloudException
+from soda_core.common.exceptions import ResultsRejectedBySodaCloudException, SodaCloudException
 from soda_core.common.logs import Logs
 from soda_core.contracts.contract_publication import (
     ContractPublication,
@@ -285,3 +291,94 @@ def test_handle_test_contract_exit_codes(mock_execute, has_errors, expected_exit
     )
 
     assert exit_code == expected_exit_code
+
+
+def _fetch_contracts(tmp_path, contracts_by_dataset):
+    file_paths = [str(tmp_path / f"{name}.yaml") for name in contracts_by_dataset]
+    mock_cloud = MagicMock()
+    mock_cloud.fetch_contract_for_dataset.side_effect = lambda dataset: contracts_by_dataset[dataset]
+    with patch("soda_core.common.soda_cloud.SodaCloud.from_config", return_value=mock_cloud):
+        exit_code = handle_fetch_contract(file_paths, list(contracts_by_dataset), "sc.yaml")
+    return exit_code, file_paths
+
+
+def test_handle_fetch_contract_writes_every_contract(tmp_path):
+    contracts = {
+        "ds/schema/a": "dataset: ds/schema/a\n",
+        "ds/schema/b": "dataset: ds/schema/b\n",
+        "ds/schema/c": "dataset: ds/schema/c\n",
+    }
+
+    exit_code, file_paths = _fetch_contracts(tmp_path, contracts)
+
+    assert exit_code == ExitCode.OK
+    for file_path, contract in zip(file_paths, contracts.values()):
+        with open(file_path, encoding="utf-8") as contract_file:
+            assert contract_file.read() == contract
+
+
+def test_handle_fetch_contract_failed_fetch_does_not_shift_pairing(tmp_path):
+    contracts = {
+        "ds/schema/a": None,
+        "ds/schema/b": "dataset: ds/schema/b\n",
+    }
+
+    exit_code, file_paths = _fetch_contracts(tmp_path, contracts)
+
+    assert exit_code == ExitCode.LOG_ERRORS
+    assert not (tmp_path / "ds/schema/a.yaml").exists()
+    with open(file_paths[1], encoding="utf-8") as contract_file:
+        assert contract_file.read() == contracts["ds/schema/b"]
+
+
+def test_handle_fetch_contract_all_fetches_failed_is_an_error(tmp_path):
+    contracts = {
+        "ds/schema/a": None,
+        "ds/schema/b": None,
+    }
+
+    exit_code, file_paths = _fetch_contracts(tmp_path, contracts)
+
+    assert exit_code == ExitCode.LOG_ERRORS
+    for file_path in file_paths:
+        assert not pathlib.Path(file_path).exists()
+
+
+def test_handle_fetch_contract_fetch_error_does_not_stop_other_contracts(tmp_path):
+    contracts = {
+        "ds/schema/a": SodaCloudException("contract not found"),
+        "ds/schema/b": "dataset: ds/schema/b\n",
+    }
+
+    def fetch(dataset):
+        result = contracts[dataset]
+        if isinstance(result, Exception):
+            raise result
+        return result
+
+    file_paths = [str(tmp_path / "a.yaml"), str(tmp_path / "b.yaml")]
+    mock_cloud = MagicMock()
+    mock_cloud.fetch_contract_for_dataset.side_effect = fetch
+    with patch("soda_core.common.soda_cloud.SodaCloud.from_config", return_value=mock_cloud):
+        exit_code = handle_fetch_contract(file_paths, list(contracts), "sc.yaml")
+
+    assert exit_code == ExitCode.LOG_ERRORS
+    assert not (tmp_path / "a.yaml").exists()
+    assert (tmp_path / "b.yaml").read_text(encoding="utf-8") == contracts["ds/schema/b"]
+
+
+def test_handle_fetch_contract_write_error_does_not_stop_other_contracts(tmp_path):
+    contracts = {
+        "ds/schema/a": "dataset: ds/schema/a\n",
+        "ds/schema/b": "dataset: ds/schema/b\n",
+    }
+    blocked_path = tmp_path / "blocked"
+    blocked_path.mkdir()
+    file_paths = [str(blocked_path), str(tmp_path / "b.yaml")]
+    mock_cloud = MagicMock()
+    mock_cloud.fetch_contract_for_dataset.side_effect = lambda dataset: contracts[dataset]
+    with patch("soda_core.common.soda_cloud.SodaCloud.from_config", return_value=mock_cloud):
+        exit_code = handle_fetch_contract(file_paths, list(contracts), "sc.yaml")
+
+    assert exit_code == ExitCode.LOG_ERRORS
+    assert (tmp_path / "b.yaml").read_text(encoding="utf-8") == contracts["ds/schema/b"]
