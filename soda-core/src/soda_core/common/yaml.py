@@ -734,6 +734,14 @@ class VariableResolver:
                     ),
                     extra={ExtraKeys.LOCATION: location} if location else None,
                 )
+        else:
+            logger.error(
+                msg=(
+                    f"Variable '{variable}' was used with unknown namespace '{namespace}'. "
+                    f"Supported namespaces are 'var', 'env' and 'soda'."
+                ),
+                extra={ExtraKeys.LOCATION: location} if location else None,
+            )
         return None
 
 
