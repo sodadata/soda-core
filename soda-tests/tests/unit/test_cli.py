@@ -273,6 +273,16 @@ def test_set_values_are_parsed_by_type():
     }
 
 
+def test_set_zero_values_are_accepted():
+    # Zero is a real value, not an empty one: --set min_rows=0 must not be
+    # rejected as incorrectly formatted. A genuinely empty value still is.
+    parsed = _parse_variables(["int_var=0", "float_var=0.0", "neg_zero=-0"])
+    assert parsed == {"int_var": 0, "float_var": 0.0, "neg_zero": 0}
+    assert type(parsed["int_var"]) is int
+    assert type(parsed["float_var"]) is float
+    assert _parse_variables(["empty_var="]) is None
+
+
 @patch("soda_core.cli.cli.handle_publish_contract")
 def test_cli_argument_mapping_for_contract_publish_command(mock_handler):
     mock_handler.return_value = ExitCode.OK.value

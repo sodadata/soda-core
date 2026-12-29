@@ -365,13 +365,14 @@ def _parse_variables(variables: Optional[List[str]]) -> Optional[Dict[str, str]]
         key, value = variable.split("=", 1)
         key = key.strip()
         value = value.strip()
-        value = _parse_variable_value(key=key, value=value)
+        # Check emptiness on the raw strings: after numeric parsing, a value
+        # of 0 or 0.0 is falsy but perfectly valid, e.g. --set min_rows=0.
         if not key or not value:
             soda_logger.error(
                 f"Incorrectly formatted variable '{variable}', key or value is empty. Please use the format KEY=VALUE"
             )
             return None
-        result[key] = value
+        result[key] = _parse_variable_value(key=key, value=value)
     return result
 
 
