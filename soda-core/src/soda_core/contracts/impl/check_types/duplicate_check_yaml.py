@@ -38,9 +38,8 @@ class MultiColumnDuplicateCheckYaml(ThresholdCheckYaml):
     def __init__(self, type_name: str, check_yaml_object: YamlObject):
         super().__init__(type_name=type_name, check_yaml_object=check_yaml_object)
         self.columns: Optional[list[str]] = check_yaml_object.read_list_of_strings("columns")
-        if self.columns:
-            if len(self.columns) == 0:
-                logger.error("'columns' must be a list of column names, but was empty")
+        if self.columns is not None and len(self.columns) == 0:
+            logger.error("'columns' must be a list of column names, but was empty")
 
     def get_valid_metrics(self) -> list[str]:
         return ["count", "percent"]
