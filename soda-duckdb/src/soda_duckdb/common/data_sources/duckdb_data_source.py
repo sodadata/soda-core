@@ -145,13 +145,30 @@ class DuckDBSqlDialect(SqlDialect, sqlglot_dialect="duckdb"):
     def _get_data_type_name_synonyms(self) -> list[list[str]]:
         # Implements data type synonyms
         # Each list should represent a list of synonyms
+        # DuckDB's integer widths, DECIMAL and REAL/DOUBLE are distinct types,
+        # so only true DuckDB aliases are grouped here.
         return [
-            ["varchar", "text", "string"],
-            ["number", "decimal", "numeric", "int", "integer", "bigint", "smallint", "tinyint", "byteint"],
-            ["float", "float4", "float8", "double", "double precision", "real"],
-            ["timestamp", "datetime", "timestamp_ntz", "timestamp without time zone"],
-            ["timestamp_ltz", "timestamp with local time zone"],
-            ["timestamp_tz", "timestamp with time zone"],
+            ["varchar", "char", "bpchar", "text", "string", "character varying", "character", "nvarchar"],
+            ["tinyint", "int1"],
+            ["smallint", "int2", "int16", "short"],
+            ["integer", "int", "int4", "int32", "signed"],
+            ["bigint", "int8", "int64", "long"],
+            ["hugeint", "int128"],
+            ["utinyint", "uint8"],
+            ["usmallint", "uint16"],
+            ["uinteger", "uint32"],
+            ["ubigint", "uint64"],
+            ["uhugeint", "uint128"],
+            ["decimal", "numeric"],
+            ["real", "float", "float4"],
+            ["double", "float8", "double precision"],
+            ["timestamp", "datetime", "timestamp without time zone"],
+            ["timestamp with time zone", "timestamptz"],
+            ["boolean", "bool", "logical"],
+            ["blob", "bytea", "binary", "varbinary"],
+            ["bit", "bitstring"],
+            ["time", "time without time zone"],
+            ["time with time zone", "timetz"],
         ]
 
     def get_data_source_data_type_name_by_soda_data_type_names(self) -> dict:
