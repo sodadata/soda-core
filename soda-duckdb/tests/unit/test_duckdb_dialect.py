@@ -32,3 +32,36 @@ def test_regex_like_pattern_goes_through_literal_string():
     sql_dialect = DuckDBSqlDialect()
     assert sql_dialect.build_expression_sql(REGEX_LIKE(COLUMN("c"), r"^1\.5$")) == "REGEXP_MATCHES(\"c\", '^1\\.5$')"
     assert sql_dialect.build_expression_sql(REGEX_LIKE(COLUMN("c"), "^it's$")) == "REGEXP_MATCHES(\"c\", '^it''s$')"
+
+
+def test_schema_check_does_not_treat_distinct_numeric_types_as_synonyms():
+    # DuckDB integer/float widths and DECIMAL are distinct types, unlike
+    # Snowflake where they are all NUMBER/FLOAT aliases.
+    dialect = DuckDBSqlDialect()
+    for expected, actual in [
+        ("decimal", "integer"),
+        ("bigint", "tinyint"),
+        ("smallint", "integer"),
+        ("double", "real"),
+        ("timestamp", "timestamptz"),
+        ("integer", "ubigint"),
+        ("number", "decimal"),
+    ]:
+        assert not dialect.data_type_names_are_same_or_synonym(expected, actual), (expected, actual)
+
+
+def test_schema_check_recognises_duckdb_type_aliases():
+    dialect = DuckDBSqlDialect()
+    for expected, actual in [
+        ("decimal", "numeric"),
+        ("integer", "int"),
+        ("bigint", "int8"),
+        ("float", "real"),
+        ("double", "float8"),
+        ("char", "varchar"),
+        ("timestamptz", "timestamp with time zone"),
+        ("bool", "boolean"),
+        ("uint8", "utinyint"),
+        ("int128", "hugeint"),
+    ]:
+        assert dialect.data_type_names_are_same_or_synonym(expected, actual), (expected, actual)
