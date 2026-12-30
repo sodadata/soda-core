@@ -45,3 +45,17 @@ class TestMultiColumnDuplicateCheckYamlParsing:
         assert check.name is None
         assert check.filter is None
         assert check.threshold is None
+
+    def test_multi_column_duplicate_empty_columns_errors(self, caplog):
+        """An empty columns list is a parse error, not a valid check."""
+        yaml_str = """
+            dataset: schema/table
+            columns: []
+            checks:
+              - duplicate:
+                  columns: []
+        """
+        with caplog.at_level("ERROR"):
+            check = parse_check_from_contract(yaml_str)
+        assert check.columns == []
+        assert "'columns' must be a list of column names, but was empty" in caplog.text
