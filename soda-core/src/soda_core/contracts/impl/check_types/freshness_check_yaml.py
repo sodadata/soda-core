@@ -37,5 +37,8 @@ class FreshnessCheckYaml(MissingAncValidityCheckYaml):
             )
             self.unit = None
 
+    def get_valid_metrics(self) -> list[str]:
+        return []
+
     def get_valid_units(self) -> list[str]:
         return ["minute", "hour", "day"]
