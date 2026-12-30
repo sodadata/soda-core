@@ -66,3 +66,44 @@ class TestInvalidCheckYamlParsing:
         assert check.valid_reference_data is not None
         assert check.valid_reference_data.dataset == "schema/ref_table"
         assert check.valid_reference_data.column == "ref_column"
+
+
+class TestValidMinMaxYamlParsing:
+    """valid_min/valid_max must be finite numbers: a bool or a non-finite bound
+    renders invalid SQL (`"c" < TRUE`, `"c" < nan`) or a bound no row can cross
+    (`valid_max: .inf`), so it is a parse error and the bound is dropped."""
+
+    def _check(self, body: str):
+        return parse_column_check(
+            f"""
+            dataset: schema/table
+            columns:
+              - name: my_column
+                checks:
+                  - invalid:
+                      {body}
+            """
+        )
+
+    def test_valid_min_nan_is_rejected(self, caplog):
+        with caplog.at_level("ERROR"):
+            check = self._check("valid_min: .nan")
+        assert check.valid_min is None
+        assert "'valid_min' must be a finite number" in caplog.text
+
+    def test_valid_max_inf_is_rejected(self, caplog):
+        with caplog.at_level("ERROR"):
+            check = self._check("valid_max: .inf")
+        assert check.valid_max is None
+        assert "'valid_max' must be a finite number" in caplog.text
+
+    def test_valid_min_bool_is_rejected(self, caplog):
+        with caplog.at_level("ERROR"):
+            check = self._check("valid_min: true")
+        assert check.valid_min is None
+        assert "'valid_min' must be a finite number" in caplog.text
+
+    def test_finite_valid_min_max_still_parse(self):
+        check = self._check("valid_min: -1.5\n                      valid_max: 100")
+        assert check.valid_min == -1.5
+        assert check.valid_max == 100

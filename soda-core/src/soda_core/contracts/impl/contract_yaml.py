@@ -1,9 +1,11 @@
 from __future__ import annotations
 
 import logging
+import math
 from abc import ABC, abstractmethod
 from dataclasses import dataclass
-from numbers import Number
+from decimal import Decimal
+from numbers import Number, Real
 from typing import Any, Optional
 
 from soda_core.check_collections.base import CheckCollectionYaml
@@ -376,6 +378,46 @@ class RegexFormat:
         return None
 
 
+def _read_finite_number_opt(yaml_object: YamlObject, key: str) -> Optional[Number]:
+    """Read a numeric bound, rejecting booleans and non-finite numbers.
+
+    YAML parses .nan/.inf (and 1e999, which overflows to inf) as floats, and
+    bool is a Number subclass, so read_number_opt alone accepts all of them
+    silently. As a valid_min/valid_max bound they render invalid SQL
+    (`"c" < nan`, `"c" < TRUE`) or a bound no row can cross (`valid_max: .inf`
+    flags nothing). The contract schema types these bounds as number, which
+    in JSON excludes NaN, infinity and booleans. Reject like a wrong-typed
+    value: error log at the key, value dropped. Integers stay valid at any
+    magnitude; they are exact and JSON-carryable.
+    """
+    value: Optional[Number] = yaml_object.read_number_opt(key)
+    if value is None:
+        return None
+    # Accept only real numbers (int/float/Fraction) and finite Decimals.
+    # Anything else can only arrive via variable resolution (e.g. a complex
+    # value from the Python API), which passes read_number_opt's Number
+    # check but cannot be compared or carried in JSON. bool is an int
+    # subclass, so it is checked before the other real types; int and
+    # Fraction values are always finite, at any magnitude.
+    if isinstance(value, bool):
+        is_finite: bool = False
+    elif isinstance(value, float):
+        is_finite = math.isfinite(value)
+    elif isinstance(value, Decimal):
+        is_finite = value.is_finite()
+    elif isinstance(value, Real):
+        is_finite = True
+    else:
+        is_finite = False
+    if not is_finite:
+        logger.error(
+            msg=f"'{key}' must be a finite number, but was {value!r}",
+            extra={ExtraKeys.LOCATION: yaml_object.create_location_from_yaml_dict_key(key)},
+        )
+        return None
+    return value
+
+
 class MissingAndValidityYaml:
     def __init__(self, yaml_object: YamlObject):
         self.missing_values: Optional[list] = YamlValue.yaml_unwrap(yaml_object.read_list_opt("missing_values"))
@@ -390,8 +432,8 @@ class MissingAndValidityYaml:
         self.invalid_format: Optional[RegexFormat] = RegexFormat.read(yaml_object=yaml_object, key="invalid_format")
         self.valid_values: Optional[list] = YamlValue.yaml_unwrap(yaml_object.read_list_opt("valid_values"))
         self.valid_format: Optional[RegexFormat] = RegexFormat.read(yaml_object=yaml_object, key="valid_format")
-        self.valid_min: Optional[Number] = yaml_object.read_number_opt("valid_min")
-        self.valid_max: Optional[Number] = yaml_object.read_number_opt("valid_max")
+        self.valid_min: Optional[Number] = _read_finite_number_opt(yaml_object, "valid_min")
+        self.valid_max: Optional[Number] = _read_finite_number_opt(yaml_object, "valid_max")
         self.valid_length: Optional[int] = yaml_object.read_number_opt("valid_length")
         self.valid_min_length: Optional[int] = yaml_object.read_number_opt("valid_min_length")
         self.valid_max_length: Optional[int] = yaml_object.read_number_opt("valid_max_length")
