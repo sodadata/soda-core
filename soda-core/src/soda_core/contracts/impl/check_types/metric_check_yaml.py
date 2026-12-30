@@ -35,3 +35,6 @@ class MetricCheckYaml(MissingAncValidityCheckYaml):
                 msg="In a 'metric' check, either 'expression' or 'query' is required",
                 extra={ExtraKeys.LOCATION: check_yaml_object.location},
             )
+
+    def get_valid_metrics(self) -> list[str]:
+        return []

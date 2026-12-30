@@ -20,3 +20,6 @@ class AggregateCheckYaml(MissingAncValidityCheckYaml):
     def __init__(self, type_name: str, check_yaml_object: YamlObject):
         super().__init__(type_name=type_name, check_yaml_object=check_yaml_object)
         self.function: str = check_yaml_object.read_string("function")
+
+    def get_valid_metrics(self) -> list[str]:
+        return []
