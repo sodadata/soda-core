@@ -7,7 +7,6 @@ from numbers import Number
 from typing import Any, Optional
 
 from ruamel.yaml.scalarbool import ScalarBoolean
-
 from soda_core.check_collections.base import CheckCollectionYaml
 from soda_core.common.data_source_impl import DataSourceImpl
 from soda_core.common.datetime_conversions import convert_datetime_to_str, convert_str_to_datetime
