@@ -508,3 +508,69 @@ def test_parse_dialect_resolves_native_string_invalid_numeric_param(logs: Logs):
     _parse_with_dialect(yaml_str)
 
     assert "'numeric_precision' is only valid for data types" in logs.get_errors_str()
+
+
+@pytest.mark.parametrize(
+    "field,data_type,value,expected",
+    [
+        ("character_maximum_length", "VARCHAR", "255.0", 255),
+        ("numeric_precision", "DECIMAL", "10.0", 10),
+        ("numeric_scale", "DECIMAL", "2.0", 2),
+        ("datetime_precision", "TIMESTAMP", "6.0", 6),
+    ],
+)
+def test_parse_type_parameter_integral_float_is_coerced_to_int(field, data_type, value, expected):
+    """A type parameter written as 255.0 must not be silently ignored by the
+    schema check, which only compares int parameters."""
+    yaml_str = f"""
+        dataset: ds/db/schema/table
+        columns:
+          - name: c
+            data_type: {data_type}
+            {field}: {value}
+    """
+    contract_yaml = parse_contract(yaml_str)
+
+    parsed = getattr(contract_yaml.columns[0], field)
+    assert parsed == expected
+    assert isinstance(parsed, int)
+
+
+@pytest.mark.parametrize(
+    "field,data_type,value",
+    [
+        ("character_maximum_length", "VARCHAR", "255.5"),
+        ("character_maximum_length", "VARCHAR", "true"),
+        ("character_maximum_length", "VARCHAR", ".nan"),
+        ("numeric_precision", "DECIMAL", ".inf"),
+        ("numeric_scale", "DECIMAL", "1.5"),
+        ("datetime_precision", "TIMESTAMP", "false"),
+    ],
+)
+def test_parse_type_parameter_non_integer_logs_error_and_is_unset(field, data_type, value, logs: Logs):
+    yaml_str = f"""
+        dataset: ds/db/schema/table
+        columns:
+          - name: c
+            data_type: {data_type}
+            {field}: {value}
+    """
+    contract_yaml = parse_contract(yaml_str)
+
+    assert getattr(contract_yaml.columns[0], field) is None
+    assert f"'{field}' must be an integer" in logs.get_errors_str()
+
+
+def test_parse_type_parameter_negative_numeric_scale_is_kept():
+    """Some sources allow a negative scale, so negative ints stay as written."""
+    yaml_str = """
+        dataset: ds/db/schema/table
+        columns:
+          - name: amount
+            data_type: DECIMAL
+            numeric_precision: 10
+            numeric_scale: -2
+    """
+    contract_yaml = parse_contract(yaml_str)
+
+    assert contract_yaml.columns[0].numeric_scale == -2

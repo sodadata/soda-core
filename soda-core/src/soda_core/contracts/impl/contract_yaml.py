@@ -6,6 +6,8 @@ from dataclasses import dataclass
 from numbers import Number
 from typing import Any, Optional
 
+from ruamel.yaml.scalarbool import ScalarBoolean
+
 from soda_core.check_collections.base import CheckCollectionYaml
 from soda_core.common.data_source_impl import DataSourceImpl
 from soda_core.common.datetime_conversions import convert_datetime_to_str, convert_str_to_datetime
@@ -482,10 +484,12 @@ class ColumnYaml(MissingAndValidityYaml):
         self.column_yaml_object: YamlObject = column_yaml_object
         self.name: Optional[str] = column_yaml_object.read_string("name")
         self.data_type: Optional[str] = column_yaml_object.read_string_opt("data_type")
-        self.character_maximum_length: Optional[int] = column_yaml_object.read_number_opt("character_maximum_length")
-        self.numeric_precision: Optional[int] = column_yaml_object.read_number_opt("numeric_precision")
-        self.numeric_scale: Optional[int] = column_yaml_object.read_number_opt("numeric_scale")
-        self.datetime_precision: Optional[int] = column_yaml_object.read_number_opt("datetime_precision")
+        self.character_maximum_length: Optional[int] = self._read_type_parameter(
+            column_yaml_object, "character_maximum_length"
+        )
+        self.numeric_precision: Optional[int] = self._read_type_parameter(column_yaml_object, "numeric_precision")
+        self.numeric_scale: Optional[int] = self._read_type_parameter(column_yaml_object, "numeric_scale")
+        self.datetime_precision: Optional[int] = self._read_type_parameter(column_yaml_object, "datetime_precision")
         self.column_expression: Optional[str] = column_yaml_object.read_string_opt("column_expression")
         if self.column_expression:
             self.column_expression = self.column_expression.strip()
@@ -504,6 +508,25 @@ class ColumnYaml(MissingAndValidityYaml):
         self.check_yamls: Optional[list[CheckYaml]] = contract_yaml._parse_checks(
             checks_containing_yaml_object=column_yaml_object, column_yaml=self
         )
+
+    def _read_type_parameter(self, column_yaml_object: YamlObject, key: str) -> Optional[int]:
+        # The schema check only compares int parameters, so this coerces an
+        # integral float such as 255.0 to int and rejects anything else that
+        # is not an int, rather than storing a value the check would skip.
+        # ScalarBoolean is ruamel's anchored-boolean type: an int subclass,
+        # not a bool, so it needs naming here.
+        value: Optional[Number] = column_yaml_object.read_number_opt(key)
+        if value is None:
+            return None
+        if isinstance(value, int) and not isinstance(value, (bool, ScalarBoolean)):
+            return int(value)
+        if isinstance(value, float) and value.is_integer():
+            return int(value)
+        logger.error(
+            msg=f"'{key}' must be an integer on column '{self.name}', but was {value!r}",
+            extra={ExtraKeys.LOCATION: column_yaml_object.create_location_from_yaml_dict_key(key)},
+        )
+        return None
 
     def _validate_type_parameters(
         self,
