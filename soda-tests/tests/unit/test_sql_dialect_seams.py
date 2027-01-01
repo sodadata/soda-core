@@ -21,7 +21,7 @@ from datetime import datetime
 
 import pytest
 from soda_core.common.dataset_identifier import DatasetIdentifier
-from soda_core.common.metadata_types import SamplerType
+from soda_core.common.metadata_types import SamplerType, SqlDataType
 from soda_core.common.sql_ast import ALIAS, SqlExpressionStr
 from soda_core.common.sql_dialect import SqlDialect
 
@@ -321,3 +321,48 @@ def test_the_warning_is_not_gated_on_supports_sampler():
 
     assert sql_dialect.supports_sampler(SamplerType.ABSOLUTE_LIMIT) is False
     assert "TABLESAMPLE" in sql_dialect.apply_sampling("SELECT COUNT(*) FROM t", 10, SamplerType.ABSOLUTE_LIMIT).upper()
+
+
+# ---------------------------------------------------------------------------
+# SqlDataType type-parameter coercion (schema check bug, soda-core#3125)
+#
+# Column type parameters (character_maximum_length, numeric_precision, numeric_scale,
+# datetime_precision) arrive from data-source metadata as numbers. is_same_data_type_for_schema_check
+# only compares them when isinstance(..., int), so a float such as 255.0 silently skipped the
+# comparison and a varchar(255.0) column was reported as identical to a varchar(10) column.
+# ---------------------------------------------------------------------------
+
+
+def test_schema_check_detects_mismatch_when_expected_length_is_integral_float():
+    expected = SqlDataType(name="varchar", character_maximum_length=255.0)
+    actual = SqlDataType(name="varchar", character_maximum_length=10)
+    assert dialect().is_same_data_type_for_schema_check(expected=expected, actual=actual) is False
+
+
+def test_schema_check_still_matches_equal_integral_float_length():
+    expected = SqlDataType(name="varchar", character_maximum_length=255.0)
+    actual = SqlDataType(name="varchar", character_maximum_length=255)
+    assert dialect().is_same_data_type_for_schema_check(expected=expected, actual=actual) is True
+
+
+def test_schema_check_ignores_boolean_type_parameter():
+    expected = SqlDataType(name="varchar", character_maximum_length=True)
+    actual = SqlDataType(name="varchar", character_maximum_length=10)
+    assert dialect().is_same_data_type_for_schema_check(expected=expected, actual=actual) is True
+
+
+def test_sql_data_type_coerces_integral_float_to_int():
+    assert SqlDataType(name="varchar", character_maximum_length=255.0).character_maximum_length == 255
+
+
+def test_sql_data_type_unsets_non_integral_float():
+    assert SqlDataType(name="varchar", character_maximum_length=255.5).character_maximum_length is None
+
+
+def test_sql_data_type_unsets_bool():
+    assert SqlDataType(name="varchar", character_maximum_length=True).character_maximum_length is None
+
+
+def test_sql_data_type_unsets_nan_and_inf():
+    assert SqlDataType(name="varchar", character_maximum_length=float("nan")).character_maximum_length is None
+    assert SqlDataType(name="varchar", character_maximum_length=float("inf")).character_maximum_length is None
