@@ -111,7 +111,7 @@ class RedshiftSqlDialect(SqlDialect, sqlglot_dialect="redshift"):
             SodaDataTypeName.BIGINT: "bigint",
             SodaDataTypeName.NUMERIC: "numeric",
             SodaDataTypeName.DECIMAL: "decimal",
-            SodaDataTypeName.FLOAT: "real",  # Redshift float = real (float4)
+            SodaDataTypeName.FLOAT: "real",  # Soda FLOAT = real (float4); Redshift FLOAT is float8
             SodaDataTypeName.DOUBLE: REDSHIFT_DOUBLE_PRECISION,  # Redshift uses double precision (float8)
             SodaDataTypeName.TIMESTAMP: "timestamp",
             SodaDataTypeName.TIMESTAMP_TZ: "timestamptz",
@@ -167,8 +167,8 @@ class RedshiftSqlDialect(SqlDialect, sqlglot_dialect="redshift"):
             ["smallint", "int2"],
             ["integer", "int", "int4"],
             ["bigint", "int8"],
-            ["real", "float4", "float"],
-            [REDSHIFT_DOUBLE_PRECISION, "float8"],
+            ["real", "float4"],
+            [REDSHIFT_DOUBLE_PRECISION, "float8", "float"],
             ["timestamp", "timestamp without time zone"],
             ["time", "time without time zone"],
         ]

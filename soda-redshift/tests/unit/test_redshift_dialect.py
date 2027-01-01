@@ -147,3 +147,18 @@ def test_regex_like_pattern_goes_through_literal_string():
 
 def test_get_large_numeric_cast_type_name_is_double_precision():
     assert RedshiftSqlDialect().get_large_numeric_cast_type_name() == "double precision"
+
+
+def test_float_is_double_precision_synonym_not_real():
+    # In Redshift, FLOAT is an alias for DOUBLE PRECISION (FLOAT8), while REAL
+    # (FLOAT4) is single precision. The dialect's own native-to-Soda mapping
+    # already says so ("float" -> DOUBLE, "real"/"float4" -> FLOAT); the schema
+    # synonym groups must agree, or a contract expecting float passes against a
+    # real column and fails against a double precision column.
+    sql_dialect = RedshiftSqlDialect()
+    assert sql_dialect.data_type_names_are_same_or_synonym("float", "double precision") is True
+    assert sql_dialect.data_type_names_are_same_or_synonym("float", "float8") is True
+    assert sql_dialect.data_type_names_are_same_or_synonym("float", "real") is False
+    assert sql_dialect.data_type_names_are_same_or_synonym("float", "float4") is False
+    assert sql_dialect.data_type_names_are_same_or_synonym("real", "float4") is True
+    assert sql_dialect.data_type_names_are_same_or_synonym("double precision", "float8") is True
