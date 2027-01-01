@@ -1,9 +1,13 @@
 from __future__ import annotations
 
 import enum
+import logging
+import math
 from abc import ABC, abstractmethod
 from dataclasses import dataclass, field
 from typing import Optional
+
+logger = logging.getLogger(__name__)
 
 
 @dataclass
@@ -46,6 +50,14 @@ class DbSchemaDataSourceNamespace(DataSourceNamespace):
         return self.schema
 
 
+_TYPE_PARAM_FIELDS = (
+    "character_maximum_length",
+    "numeric_precision",
+    "numeric_scale",
+    "datetime_precision",
+)
+
+
 @dataclass
 class SqlDataType:
     name: str
@@ -56,6 +68,36 @@ class SqlDataType:
 
     def __post_init__(self):
         self.name = self.name.lower()
+        self._coerce_type_parameters()
+
+    def _coerce_type_parameters(self):
+        """Column type parameters arrive from data-source metadata as numbers, but a
+        float (e.g. ``255.0``), a boolean, or a non-finite value is not a valid
+        integer type parameter. Coerce integral floats to int so the schema check's
+        ``isinstance(..., int)`` comparison in sql_dialect fires correctly, and unset
+        anything else (logging a warning) so it is never silently compared as-is."""
+        for field_name in _TYPE_PARAM_FIELDS:
+            value = getattr(self, field_name)
+            if value is None:
+                continue
+            if isinstance(value, bool):
+                logger.warning(
+                    "Ignoring invalid SqlDataType.%s %r: expected a finite integral number or None, got bool",
+                    field_name,
+                    value,
+                )
+                setattr(self, field_name, None)
+                continue
+            if isinstance(value, float):
+                if not math.isfinite(value) or not value.is_integer():
+                    logger.warning(
+                        "Ignoring invalid SqlDataType.%s %r: expected a finite integral number or None",
+                        field_name,
+                        value,
+                    )
+                    setattr(self, field_name, None)
+                    continue
+                setattr(self, field_name, int(value))
 
     def __str__(self) -> str:
         return self.get_sql_data_type_str_with_parameters()
